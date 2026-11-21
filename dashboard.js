@@ -8,7 +8,50 @@ const state = {
   orders: [],
   expenses: [],
   summary: null,
-  pendingOrderItems: [],
+};
+
+const pendingOrderItems = {
+  fiscal: [],
+  restos: [],
+};
+
+const inferOrderPlatform = (order) => {
+  const explicit = String(order?.platform || "").trim().toLowerCase();
+  if (explicit === "vinted" || explicit === "wallapop" || explicit === "restos") {
+    return explicit;
+  }
+  const notes = String(order?.notes || "");
+  if (/vinted/i.test(notes)) return "vinted";
+  if (/wallapop/i.test(notes)) return "wallapop";
+  return "restos";
+};
+
+const isFiscalOrder = (order) => {
+  const channel = String(order?.channel || "").trim().toLowerCase();
+  if (channel === "fiscal") return true;
+  if (channel === "restos") return false;
+  const platform = inferOrderPlatform(order);
+  return platform === "vinted" || platform === "wallapop";
+};
+
+const platformLabel = (order) => {
+  const platform = inferOrderPlatform(order);
+  if (platform === "vinted") return "Vinted";
+  if (platform === "wallapop") return "Wallapop";
+  return "Restos";
+};
+
+const formatOrderDate = (order) => {
+  const iso = order?.createdAt || order?.updatedAt;
+  if (!iso) return "-";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "-";
+  return new Intl.DateTimeFormat("es-ES", {
+    timeZone: "Europe/Madrid",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(date);
 };
 
 let resumeChart = null;
@@ -116,40 +159,45 @@ const uploadBackupFile = async (file) => {
 };
 
 const renderStorageSelect = () => {
-  const select = $("#orderItemSelect");
-  select.innerHTML = '<option value="">Selecciona articulo de Storage</option>';
-  state.storageItems.forEach((item) => {
-    const option = document.createElement("option");
-    option.value = item.id;
-    option.textContent = `${item.title} (${moneyFmt.format(item.price)})`;
-    option.dataset.title = item.title;
-    option.dataset.price = item.price;
-    select.appendChild(option);
+  document.querySelectorAll(".order-item-select").forEach((select) => {
+    const current = select.value;
+    select.innerHTML = '<option value="">Selecciona articulo de Storage</option>';
+    state.storageItems.forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = `${item.title} (${moneyFmt.format(item.price)})`;
+      option.dataset.title = item.title;
+      option.dataset.price = item.price;
+      select.appendChild(option);
+    });
+    if (current) select.value = current;
   });
 };
 
 const renderPendingOrderItems = () => {
-  const root = $("#pendingOrderItems");
-  if (!state.pendingOrderItems.length) {
-    root.innerHTML = "<div style='padding:10px'>Sin articulos añadidos al pedido.</div>";
-    return;
-  }
+  document.querySelectorAll("[data-pending-channel]").forEach((root) => {
+    const channel = root.dataset.pendingChannel;
+    const items = pendingOrderItems[channel] || [];
+    if (!items.length) {
+      root.innerHTML = "<div style='padding:10px'>Sin articulos añadidos al pedido.</div>";
+      return;
+    }
 
-  const rows = state.pendingOrderItems
-    .map(
-      (item, index) => `
+    const rows = items
+      .map(
+        (item, index) => `
       <tr>
         <td>${escapeHtml(item.title)}</td>
         <td>${item.qty}</td>
         <td>${moneyFmt.format(item.unitPrice)}</td>
         <td>${moneyFmt.format(item.unitPrice * item.qty)}</td>
-        <td><button class="danger" type="button" data-remove-line="${index}">Quitar</button></td>
+        <td><button class="danger" type="button" data-remove-line="${index}" data-pending-channel="${channel}">Quitar</button></td>
       </tr>
     `
-    )
-    .join("");
-  const total = state.pendingOrderItems.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
-  root.innerHTML = `
+      )
+      .join("");
+    const total = items.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
+    root.innerHTML = `
     <table>
       <thead>
         <tr>
@@ -170,6 +218,7 @@ const renderPendingOrderItems = () => {
       </tfoot>
     </table>
   `;
+  });
 };
 
 const renderStorage = () => {
@@ -214,11 +263,17 @@ const buildOrderChecks = (order) => `
 `;
 
 const renderOrders = () => {
-  const root = $("#ordersList");
-  const rows = state.orders
-    .map(
-      (order) => `
+  document.querySelectorAll("[data-orders-channel]").forEach((root) => {
+    const channel = root.dataset.ordersChannel;
+    const orders = state.orders.filter((order) =>
+      channel === "fiscal" ? isFiscalOrder(order) : !isFiscalOrder(order)
+    );
+    const rows = orders
+      .map(
+        (order) => `
       <tr>
+        <td>${formatOrderDate(order)}</td>
+        ${channel === "fiscal" ? `<td>${escapeHtml(platformLabel(order))}</td>` : ""}
         <td class="items-cell"><div class="items-stack">${renderOrderItemsBlock(order)}</div></td>
         <td>${moneyFmt.format(getOrderTotal(order))}</td>
         <td>${buildOrderChecks(order)}</td>
@@ -226,12 +281,15 @@ const renderOrders = () => {
         <td><button class="danger" type="button" data-remove-order="${order.id}">Eliminar</button></td>
       </tr>
     `
-    )
-    .join("");
-  root.innerHTML = `
+      )
+      .join("");
+    const empty = `<tr><td colspan="${channel === "fiscal" ? 7 : 6}">Sin pedidos en esta lista.</td></tr>`;
+    root.innerHTML = `
     <table>
       <thead>
         <tr>
+          <th>Fecha</th>
+          ${channel === "fiscal" ? "<th>Plataforma</th>" : ""}
           <th>Articulo</th>
           <th>Precio</th>
           <th>Estado</th>
@@ -239,19 +297,24 @@ const renderOrders = () => {
           <th></th>
         </tr>
       </thead>
-      <tbody>${rows}</tbody>
+      <tbody>${rows || empty}</tbody>
     </table>
   `;
+  });
 };
 
 const renderMovements = () => {
   const incomeRoot = $("#incomeRows");
   const expenseRoot = $("#expensesList");
-  const paidOrders = state.orders.filter((order) => Boolean(order?.status?.paid));
+  const paidOrders = state.orders.filter(
+    (order) => isFiscalOrder(order) && Boolean(order?.status?.paid)
+  );
   const incomeRows = paidOrders
     .map(
       (order) => `
     <tr>
+      <td>${formatOrderDate(order)}</td>
+      <td>${escapeHtml(platformLabel(order))}</td>
       <td class="items-cell"><div class="items-stack">${renderOrderItemsBlock(order)}</div></td>
       <td>${moneyFmt.format(getOrderTotal(order))}</td>
     </tr>
@@ -262,11 +325,16 @@ const renderMovements = () => {
     <table>
       <thead>
         <tr>
+          <th>Fecha</th>
+          <th>Plataforma</th>
           <th>Pedido</th>
           <th>Importe</th>
         </tr>
       </thead>
-      <tbody>${incomeRows}</tbody>
+      <tbody>${
+        incomeRows ||
+        "<tr><td colspan='4'>Sin pedidos cobrados de Vinted o Wallapop.</td></tr>"
+      }</tbody>
     </table>
   `;
 
@@ -334,6 +402,36 @@ const renderAll = () => {
   renderSummary();
 };
 
+const madridNowParts = () => {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Madrid",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const read = (type) => parts.find((part) => part.type === type)?.value || "";
+  return { year: Number(read("year")), month: Number(read("month")) };
+};
+
+const downloadBilling = async (params) => {
+  const response = await fetch(`/api/dashboard/billing?${new URLSearchParams(params)}`);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || "No se pudo generar el Excel.");
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get("content-disposition") || "";
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || "bant3d-facturacion.xlsx";
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+};
+
 const loadData = async () => {
   const data = await api("/api/dashboard/bootstrap");
   state.storageItems = data.storageItems || [];
@@ -351,17 +449,21 @@ const saveStorage = async (form) => {
 };
 
 const saveOrder = async (form) => {
-  if (!state.pendingOrderItems.length) {
+  const channel = form.dataset.channel === "restos" ? "restos" : "fiscal";
+  const items = pendingOrderItems[channel] || [];
+  if (!items.length) {
     throw new Error("Añade al menos un articulo al pedido.");
   }
   const body = {
-    items: state.pendingOrderItems.map((item) => ({
+    items: items.map((item) => ({
       itemId: item.itemId || null,
       title: item.title,
       unitPrice: Number(item.unitPrice),
       qty: Number(item.qty),
     })),
     notes: form.notes.value,
+    channel,
+    platform: channel === "fiscal" ? form.platform.value : "restos",
     status: {
       done: form.done.checked,
       sent: form.sent.checked,
@@ -373,9 +475,9 @@ const saveOrder = async (form) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  state.pendingOrderItems = [];
+  pendingOrderItems[channel] = [];
   form.reset();
-  form.qty.value = "1";
+  form.querySelector(".order-qty").value = "1";
   renderPendingOrderItems();
   await loadData();
 };
@@ -415,47 +517,57 @@ const wireForms = () => {
     }
   });
 
-  $("#addOrderLineBtn").addEventListener("click", () => {
-    try {
-      const select = $("#orderItemSelect");
-      const selected = select.options[select.selectedIndex];
-      if (!selected || !selected.value) {
-        throw new Error("Selecciona un articulo de Storage.");
+  document.querySelectorAll(".order-form").forEach((form) => {
+    const channel = form.dataset.channel === "restos" ? "restos" : "fiscal";
+    form.querySelector(".add-order-line").addEventListener("click", () => {
+      try {
+        const select = form.querySelector(".order-item-select");
+        const selected = select.options[select.selectedIndex];
+        if (!selected || !selected.value) {
+          throw new Error("Selecciona un articulo de Storage.");
+        }
+        const priceInput = form.querySelector(".order-price");
+        const qtyInput = form.querySelector(".order-qty");
+        const unitPrice = Number(priceInput.value || selected.dataset.price || 0);
+        const qty = Math.max(1, Math.floor(Number(qtyInput.value || 1)));
+        if (unitPrice <= 0) {
+          throw new Error("El precio de venta debe ser mayor que 0.");
+        }
+        const bucket = pendingOrderItems[channel];
+        const existing = bucket.find(
+          (item) => item.itemId === selected.value && Number(item.unitPrice) === Number(unitPrice)
+        );
+        if (existing) {
+          existing.qty += qty;
+        } else {
+          bucket.push({
+            itemId: selected.value,
+            title: selected.dataset.title || selected.textContent,
+            unitPrice,
+            qty,
+          });
+        }
+        qtyInput.value = "1";
+        renderPendingOrderItems();
+      } catch (error) {
+        alert(error.message);
       }
-      const unitPrice = Number($("#orderPrice").value || selected.dataset.price || 0);
-      const qty = Math.max(1, Math.floor(Number($("#orderQty").value || 1)));
-      if (unitPrice <= 0) {
-        throw new Error("El precio de venta debe ser mayor que 0.");
-      }
-      const existing = state.pendingOrderItems.find(
-        (item) =>
-          item.itemId === selected.value &&
-          Number(item.unitPrice) === Number(unitPrice)
-      );
-      if (existing) {
-        existing.qty += qty;
-      } else {
-        state.pendingOrderItems.push({
-          itemId: selected.value,
-          title: selected.dataset.title || selected.textContent,
-          unitPrice,
-          qty,
-        });
-      }
-      $("#orderQty").value = "1";
-      renderPendingOrderItems();
-    } catch (error) {
-      alert(error.message);
-    }
-  });
+    });
 
-  $("#orderForm").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    try {
-      await saveOrder(event.currentTarget);
-    } catch (error) {
-      alert(error.message);
-    }
+    form.querySelector(".order-item-select").addEventListener("change", (event) => {
+      const selected = event.currentTarget.options[event.currentTarget.selectedIndex];
+      if (!selected || !selected.value) return;
+      form.querySelector(".order-price").value = selected.dataset.price || "";
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        await saveOrder(event.currentTarget);
+      } catch (error) {
+        alert(error.message);
+      }
+    });
   });
 
   $("#expenseForm").addEventListener("submit", async (event) => {
@@ -467,10 +579,41 @@ const wireForms = () => {
     }
   });
 
-  $("#orderItemSelect").addEventListener("change", (event) => {
-    const selected = event.currentTarget.options[event.currentTarget.selectedIndex];
-    if (!selected || !selected.value) return;
-    $("#orderPrice").value = selected.dataset.price || "";
+  const today = madridNowParts();
+  const currentQuarter = Math.floor((today.month - 1) / 3) + 1;
+  $("#billingMonth").value = `${today.year}-${String(today.month).padStart(2, "0")}`;
+  $("#billingQuarter").value = String(currentQuarter);
+  $("#billingQuarterYear").value = String(today.year);
+  $("#billingYear").value = String(today.year);
+
+  $("#billingMonthForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const [year, month] = event.currentTarget.month.value.split("-");
+    try {
+      await downloadBilling({ period: "month", year, month: String(Number(month)) });
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+  $("#billingQuarterForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await downloadBilling({
+        period: "quarter",
+        year: event.currentTarget.year.value,
+        quarter: event.currentTarget.quarter.value,
+      });
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+  $("#billingYearForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await downloadBilling({ period: "year", year: event.currentTarget.year.value });
+    } catch (error) {
+      alert(error.message);
+    }
   });
 };
 
@@ -482,8 +625,11 @@ const wireListActions = () => {
     const removeLine = event.target.dataset.removeLine;
     try {
       if (removeLine !== undefined) {
-        state.pendingOrderItems.splice(Number(removeLine), 1);
-        renderPendingOrderItems();
+        const channel = event.target.dataset.pendingChannel;
+        if (pendingOrderItems[channel]) {
+          pendingOrderItems[channel].splice(Number(removeLine), 1);
+          renderPendingOrderItems();
+        }
       }
       if (storageId) {
         await api(`/api/dashboard/storage/${storageId}`, { method: "DELETE" });

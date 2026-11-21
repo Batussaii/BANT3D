@@ -21,12 +21,14 @@
     <nav class="tabs" aria-label="Secciones dashboard">
       <button class="tab active" data-tab="resumen">Resumen</button>
       <button class="tab" data-tab="storage">Storage</button>
-      <button class="tab" data-tab="pedidos">Pedidos</button>
+      <button class="tab" data-tab="pedidos-fiscal">Pedidos Vinted y Wallapop</button>
+      <button class="tab" data-tab="pedidos-restos">Pedidos Restos</button>
       <button class="tab" data-tab="movimientos">Gastos e Ingresos</button>
     </nav>
 
     <main>
       <section class="panel active" id="tab-resumen">
+        <p class="hint">Suma de todos los pedidos cobrados, incluidos Pedidos Restos, y de todos los gastos.</p>
         <div class="cards-grid">
           <article class="card card-income">
             <h2>Total ingresos</h2>
@@ -63,33 +65,23 @@
         <div id="storageList" class="storage-grid"></div>
       </section>
 
-      <section class="panel" id="tab-pedidos">
-        <h2>Nuevo pedido</h2>
-        <form id="orderForm" class="form-grid">
+      <section class="panel" id="tab-pedidos-fiscal">
+        <h2>Nuevo pedido Vinted o Wallapop</h2>
+        <p class="hint">Estos pedidos forman la tienda fiscal Bant3D y entran en Gastos e Ingresos cuando se marcan como cobrados.</p>
+        <form class="form-grid order-form" data-channel="fiscal">
+          <select name="platform" required>
+            <option value="vinted">Vinted</option>
+            <option value="wallapop">Wallapop</option>
+          </select>
           <div class="line-builder">
-            <select name="itemId" id="orderItemSelect">
+            <select name="itemId" class="order-item-select">
               <option value="">Selecciona articulo de Storage</option>
             </select>
-            <input
-              name="unitPrice"
-              id="orderPrice"
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder="Precio unidad"
-            />
-            <input
-              name="qty"
-              id="orderQty"
-              type="number"
-              min="1"
-              step="1"
-              value="1"
-              placeholder="Cantidad"
-            />
-            <button type="button" id="addOrderLineBtn">Añadir articulo</button>
+            <input class="order-price" name="unitPrice" type="number" step="0.01" min="0" placeholder="Precio unidad" />
+            <input class="order-qty" name="qty" type="number" min="1" step="1" value="1" placeholder="Cantidad" />
+            <button type="button" class="add-order-line">Añadir articulo</button>
           </div>
-          <div id="pendingOrderItems" class="table-wrap"></div>
+          <div class="table-wrap pending-order-items" data-pending-channel="fiscal"></div>
           <textarea name="notes" placeholder="Notas del pedido"></textarea>
           <div class="checks">
             <label><input type="checkbox" name="done" /> Hecho</label>
@@ -98,13 +90,64 @@
           </div>
           <button type="submit">Guardar pedido</button>
         </form>
-        <div id="ordersList" class="table-wrap"></div>
+        <div class="table-wrap orders-list" data-orders-channel="fiscal"></div>
+      </section>
+
+      <section class="panel" id="tab-pedidos-restos">
+        <h2>Nuevo pedido de restos</h2>
+        <p class="hint">Etsy y el resto de pedidos quedan fuera de la facturación de Vinted y Wallapop. El resumen global sí los suma si están cobrados.</p>
+        <form class="form-grid order-form" data-channel="restos">
+          <div class="line-builder">
+            <select name="itemId" class="order-item-select">
+              <option value="">Selecciona articulo de Storage</option>
+            </select>
+            <input class="order-price" name="unitPrice" type="number" step="0.01" min="0" placeholder="Precio unidad" />
+            <input class="order-qty" name="qty" type="number" min="1" step="1" value="1" placeholder="Cantidad" />
+            <button type="button" class="add-order-line">Añadir articulo</button>
+          </div>
+          <div class="table-wrap pending-order-items" data-pending-channel="restos"></div>
+          <textarea name="notes" placeholder="Notas del pedido"></textarea>
+          <div class="checks">
+            <label><input type="checkbox" name="done" /> Hecho</label>
+            <label><input type="checkbox" name="sent" /> Enviado</label>
+            <label><input type="checkbox" name="paid" /> Cobrado</label>
+          </div>
+          <button type="submit">Guardar pedido</button>
+        </form>
+        <div class="table-wrap orders-list" data-orders-channel="restos"></div>
       </section>
 
       <section class="panel" id="tab-movimientos">
+        <div class="billing-card">
+          <h2>Facturación gestoría</h2>
+          <p class="hint">Excel de las ventas de Vinted y Wallapop del periodo, con fecha, precio e IVA 21% incluido, y de los gastos. El listado de ingresos de abajo sigue mostrando solo los cobrados.</p>
+          <div class="billing-grid">
+            <form id="billingMonthForm" class="billing-block">
+              <h3>Mensual</h3>
+              <input id="billingMonth" name="month" type="month" required />
+              <button type="submit">Descargar mes</button>
+            </form>
+            <form id="billingQuarterForm" class="billing-block">
+              <h3>Trimestral gestoría</h3>
+              <select id="billingQuarter" name="quarter" required>
+                <option value="1">1T · enero-marzo</option>
+                <option value="2">2T · abril-junio</option>
+                <option value="3">3T · julio-septiembre</option>
+                <option value="4">4T · octubre-diciembre</option>
+              </select>
+              <input id="billingQuarterYear" name="year" type="number" min="2000" max="2100" required />
+              <button type="submit">Descargar trimestre</button>
+            </form>
+            <form id="billingYearForm" class="billing-block">
+              <h3>Anual</h3>
+              <input id="billingYear" name="year" type="number" min="2000" max="2100" required />
+              <button type="submit">Descargar año</button>
+            </form>
+          </div>
+        </div>
         <div class="split">
           <div>
-            <h2>Ingresos automáticos (solo cobrados)</h2>
+            <h2>Ingresos automáticos (solo cobrados de Vinted y Wallapop)</h2>
             <div id="incomeRows" class="table-wrap"></div>
           </div>
           <div>

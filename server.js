@@ -6,6 +6,7 @@ const multer = require("multer");
 const nodemailer = require("nodemailer");
 const paypal = require("@paypal/checkout-server-sdk");
 const stripeFactory = require("stripe");
+const XLSX = require("xlsx");
 require("dotenv").config();
 
 const app = express();
@@ -493,6 +494,236 @@ const buildOrderTitle = (order) => {
   return items.map((item) => `${item.qty} ${item.title}`).join(", ");
 };
 
+const FISCAL_IVA_RATE = 0.21;
+
+const inferOrderPlatform = (order) => {
+  const explicit = typeof order?.platform === "string" ? order.platform.trim().toLowerCase() : "";
+  if (explicit === "vinted" || explicit === "wallapop" || explicit === "restos") {
+    return explicit;
+  }
+  const notes = typeof order?.notes === "string" ? order.notes : "";
+  if (/vinted/i.test(notes)) return "vinted";
+  if (/wallapop/i.test(notes)) return "wallapop";
+  return "restos";
+};
+
+const isFiscalOrder = (order) => {
+  const channel = typeof order?.channel === "string" ? order.channel.trim().toLowerCase() : "";
+  if (channel === "fiscal") return true;
+  if (channel === "restos") return false;
+  const platform = inferOrderPlatform(order);
+  return platform === "vinted" || platform === "wallapop";
+};
+
+const fiscalPlatform = (order) => {
+  const platform = inferOrderPlatform(order);
+  return platform === "vinted" || platform === "wallapop" ? platform : "";
+};
+
+const madridDateParts = (value) => {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Madrid",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const read = (type) => parts.find((part) => part.type === type)?.value || "";
+  const year = Number(read("year"));
+  const month = Number(read("month"));
+  const day = Number(read("day"));
+  if (!year || !month || !day) return null;
+  return {
+    year,
+    month,
+    day,
+    label: `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`,
+  };
+};
+
+const splitIncludedIva = (gross) => {
+  const total = toMoney(gross);
+  const base = toMoney(total / (1 + FISCAL_IVA_RATE));
+  const iva = toMoney(total - base);
+  return { total, base, iva };
+};
+
+const QUARTER_LABELS = {
+  1: "1T enero-marzo",
+  2: "2T abril-junio",
+  3: "3T julio-septiembre",
+  4: "4T octubre-diciembre",
+};
+
+const MONTH_LABELS = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
+
+const parseBillingPeriod = (query) => {
+  const kind = typeof query?.period === "string" ? query.period.trim().toLowerCase() : "";
+  const year = Number(query?.year);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    return { error: "Elige un año válido." };
+  }
+  if (kind === "month") {
+    const month = Number(query?.month);
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return { error: "Elige un mes válido." };
+    }
+    return {
+      period: {
+        kind,
+        year,
+        month,
+        label: `${MONTH_LABELS[month - 1]} ${year}`,
+        fileSuffix: `${year}-${String(month).padStart(2, "0")}`,
+      },
+    };
+  }
+  if (kind === "quarter") {
+    const quarter = Number(query?.quarter);
+    if (!Number.isInteger(quarter) || quarter < 1 || quarter > 4) {
+      return { error: "Elige un trimestre del 1 al 4." };
+    }
+    return {
+      period: {
+        kind,
+        year,
+        quarter,
+        label: `${QUARTER_LABELS[quarter]} ${year}`,
+        fileSuffix: `${year}-T${quarter}`,
+      },
+    };
+  }
+  if (kind === "year") {
+    return {
+      period: {
+        kind,
+        year,
+        label: `Año ${year}`,
+        fileSuffix: String(year),
+      },
+    };
+  }
+  return { error: "El periodo de facturación no es válido." };
+};
+
+const dateMatchesBillingPeriod = (value, period) => {
+  const parts = madridDateParts(value);
+  if (!parts || parts.year !== period.year) return false;
+  if (period.kind === "year") return true;
+  if (period.kind === "month") return parts.month === period.month;
+  const quarter = Math.floor((parts.month - 1) / 3) + 1;
+  return quarter === period.quarter;
+};
+
+const buildBillingWorkbook = (data, period) => {
+  const sales = data.orders
+    .filter((order) => isFiscalOrder(order) && fiscalPlatform(order))
+    .filter((order) => dateMatchesBillingPeriod(order.createdAt || order.updatedAt, period))
+    .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+  const expenses = data.expenses
+    .filter((expense) => dateMatchesBillingPeriod(expense.createdAt, period))
+    .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+
+  const saleRows = [
+    ["Fecha", "Plataforma", "Pedido", "Notas", "Precio IVA incluido", "Base imponible", "IVA 21%", "Cobrado"],
+  ];
+  const saleTotals = {
+    vinted: { base: 0, iva: 0, total: 0, count: 0 },
+    wallapop: { base: 0, iva: 0, total: 0, count: 0 },
+  };
+  sales.forEach((order) => {
+    const platform = fiscalPlatform(order);
+    const amounts = splitIncludedIva(getOrderTotal(order));
+    const bucket = saleTotals[platform];
+    bucket.base = toMoney(bucket.base + amounts.base);
+    bucket.iva = toMoney(bucket.iva + amounts.iva);
+    bucket.total = toMoney(bucket.total + amounts.total);
+    bucket.count += 1;
+    const when = madridDateParts(order.createdAt || order.updatedAt);
+    saleRows.push([
+      when?.label || "",
+      platform === "vinted" ? "Vinted" : "Wallapop",
+      buildOrderTitle(order),
+      typeof order.notes === "string" ? order.notes : "",
+      amounts.total,
+      amounts.base,
+      amounts.iva,
+      order?.status?.paid ? "Sí" : "No",
+    ]);
+  });
+
+  const expenseRows = [
+    ["Fecha", "Concepto", "Precio IVA incluido", "Base imponible", "IVA 21%"],
+  ];
+  const expenseTotals = { base: 0, iva: 0, total: 0, count: 0 };
+  expenses.forEach((expense) => {
+    const amounts = splitIncludedIva(expense.amount);
+    expenseTotals.base = toMoney(expenseTotals.base + amounts.base);
+    expenseTotals.iva = toMoney(expenseTotals.iva + amounts.iva);
+    expenseTotals.total = toMoney(expenseTotals.total + amounts.total);
+    expenseTotals.count += 1;
+    const when = madridDateParts(expense.createdAt);
+    expenseRows.push([
+      when?.label || "",
+      typeof expense.title === "string" ? expense.title : "",
+      amounts.total,
+      amounts.base,
+      amounts.iva,
+    ]);
+  });
+
+  const salesBase = toMoney(saleTotals.vinted.base + saleTotals.wallapop.base);
+  const salesIva = toMoney(saleTotals.vinted.iva + saleTotals.wallapop.iva);
+  const salesTotal = toMoney(saleTotals.vinted.total + saleTotals.wallapop.total);
+  const summaryRows = [
+    ["Bant3D", "Facturación Vinted y Wallapop"],
+    ["Periodo", period.label],
+    ["Criterio IVA", "Precio con IVA 21% incluido"],
+    [],
+    ["Concepto", "Operaciones", "Base imponible", "IVA 21%", "Total IVA incluido"],
+    ["Ventas Vinted", saleTotals.vinted.count, saleTotals.vinted.base, saleTotals.vinted.iva, saleTotals.vinted.total],
+    ["Ventas Wallapop", saleTotals.wallapop.count, saleTotals.wallapop.base, saleTotals.wallapop.iva, saleTotals.wallapop.total],
+    ["Total ventas", saleTotals.vinted.count + saleTotals.wallapop.count, salesBase, salesIva, salesTotal],
+    ["Total gastos", expenseTotals.count, expenseTotals.base, expenseTotals.iva, expenseTotals.total],
+    ["Ventas menos gastos", "", "", toMoney(salesIva - expenseTotals.iva), toMoney(salesTotal - expenseTotals.total)],
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+  const salesSheet = XLSX.utils.aoa_to_sheet(saleRows);
+  const expenseSheet = XLSX.utils.aoa_to_sheet(expenseRows);
+  summarySheet["!cols"] = [{ wch: 28 }, { wch: 16 }, { wch: 18 }, { wch: 14 }, { wch: 20 }];
+  salesSheet["!cols"] = [
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 42 },
+    { wch: 36 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 12 },
+  ];
+  expenseSheet["!cols"] = [{ wch: 12 }, { wch: 48 }, { wch: 20 }, { wch: 18 }, { wch: 12 }];
+  XLSX.utils.book_append_sheet(workbook, summarySheet, "Resumen");
+  XLSX.utils.book_append_sheet(workbook, salesSheet, "Ventas");
+  XLSX.utils.book_append_sheet(workbook, expenseSheet, "Gastos");
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+};
+
 const dashboardAuth = (req, res, next) => {
   const authHeader = req.headers.authorization || "";
   if (!authHeader.startsWith("Basic ")) {
@@ -587,6 +818,23 @@ app.get("/api/dashboard/bootstrap", dashboardAuth, (_req, res) => {
 app.get("/api/dashboard/summary", dashboardAuth, (_req, res) => {
   const data = readDashboardDb();
   res.json(buildDashboardSummary(data));
+});
+
+app.get("/api/dashboard/billing", dashboardAuth, (req, res) => {
+  const parsed = parseBillingPeriod(req.query || {});
+  if (parsed.error) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const data = readDashboardDb();
+  const buffer = buildBillingWorkbook(data, parsed.period);
+  const fileName = `bant3d-facturacion-${parsed.period.fileSuffix}.xlsx`;
+  res.setHeader(
+    "Content-Type",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  );
+  res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+  res.send(buffer);
 });
 
 app.get("/api/dashboard/backup", dashboardAuth, (_req, res) => {
@@ -717,6 +965,17 @@ app.post("/api/dashboard/orders", dashboardAuth, (req, res) => {
     res.status(400).json({ error: "Debes añadir al menos un articulo valido al pedido." });
     return;
   }
+  const channel = req.body?.channel === "restos" ? "restos" : "fiscal";
+  const requestedPlatform =
+    typeof req.body?.platform === "string" ? req.body.platform.trim().toLowerCase() : "";
+  const platform =
+    channel === "fiscal"
+      ? requestedPlatform
+      : "restos";
+  if (channel === "fiscal" && platform !== "vinted" && platform !== "wallapop") {
+    res.status(400).json({ error: "Indica si el pedido es de Vinted o de Wallapop." });
+    return;
+  }
   const data = readDashboardDb();
   const total = toMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
   const order = {
@@ -726,6 +985,8 @@ app.post("/api/dashboard/orders", dashboardAuth, (req, res) => {
     itemTitle: buildOrderTitle({ items }),
     unitPrice: total,
     total,
+    channel,
+    platform,
     status: {
       done: Boolean(req.body?.status?.done),
       sent: Boolean(req.body?.status?.sent),
