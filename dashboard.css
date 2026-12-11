@@ -303,6 +303,66 @@ td {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }
 
+.stock-name {
+  font-weight: 600;
+  white-space: normal;
+}
+
+.stock-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stock-controls button {
+  width: 34px;
+  height: 34px;
+  border: 1px solid #cfd3e8;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.stock-controls input {
+  width: 72px;
+  text-align: center;
+}
+
+.stock-qty {
+  min-width: 2ch;
+  display: inline-block;
+  text-align: center;
+  font-weight: 700;
+}
+
+.stock-ok {
+  color: #1b9c5a;
+}
+
+.stock-empty {
+  color: #c73e3e;
+}
+
+.order-item-select.stock-ok,
+.order-item-select.stock-empty {
+  font-weight: 600;
+}
+
+.pending-item-title.stock-ok,
+.pending-item-title.stock-empty {
+  font-weight: 600;
+}
+
+option.stock-ok {
+  color: #1b9c5a;
+}
+
+option.stock-empty {
+  color: #c73e3e;
+}
+
 @media (max-width: 640px) {
   .topbar {
     gap: 10px;

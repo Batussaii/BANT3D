@@ -377,6 +377,7 @@ const buildDashboardSeed = () => ({
   storageItems: [],
   orders: [],
   expenses: [],
+  stock: {},
 });
 
 const isDashboardDataValid = (data) =>
@@ -386,6 +387,27 @@ const isDashboardDataValid = (data) =>
       Array.isArray(data.orders) &&
       Array.isArray(data.expenses)
   );
+
+const normalizeStockMap = (stock) => {
+  if (!stock || typeof stock !== "object" || Array.isArray(stock)) return {};
+  const next = {};
+  Object.entries(stock).forEach(([itemId, qty]) => {
+    if (typeof itemId !== "string" || !itemId.trim()) return;
+    next[itemId] = Math.max(0, Math.floor(Number(qty) || 0));
+  });
+  return next;
+};
+
+const syncStockWithStorage = (data) => {
+  const previous = normalizeStockMap(data?.stock);
+  const next = {};
+  (Array.isArray(data?.storageItems) ? data.storageItems : []).forEach((item) => {
+    if (!item?.id) return;
+    next[item.id] = previous[item.id] ?? 0;
+  });
+  data.stock = next;
+  return data;
+};
 
 const getStorageImageNames = (storageItems = []) =>
   storageItems
@@ -427,11 +449,12 @@ const readDashboardDb = () => {
   try {
     const raw = fs.readFileSync(dashboardDbPath, "utf8");
     const parsed = JSON.parse(raw);
-    return {
+    return syncStockWithStorage({
       storageItems: Array.isArray(parsed?.storageItems) ? parsed.storageItems : [],
       orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
       expenses: Array.isArray(parsed?.expenses) ? parsed.expenses : [],
-    };
+      stock: normalizeStockMap(parsed?.stock),
+    });
   } catch (_error) {
     return buildDashboardSeed();
   }
@@ -547,6 +570,14 @@ const splitIncludedIva = (gross) => {
   const base = toMoney(total / (1 + FISCAL_IVA_RATE));
   const iva = toMoney(total - base);
   return { total, base, iva };
+};
+
+const splitExpenseAmounts = (expense) => {
+  const total = toMoney(expense?.amount);
+  if (expense?.sinIva) {
+    return { total, base: total, iva: 0 };
+  }
+  return splitIncludedIva(total);
 };
 
 const QUARTER_LABELS = {
@@ -667,11 +698,11 @@ const buildBillingWorkbook = (data, period) => {
   });
 
   const expenseRows = [
-    ["Fecha", "Concepto", "Precio IVA incluido", "Base imponible", "IVA 21%"],
+    ["Fecha", "Concepto", "Precio", "Base imponible", "IVA 21%", "Sin IVA"],
   ];
   const expenseTotals = { base: 0, iva: 0, total: 0, count: 0 };
   expenses.forEach((expense) => {
-    const amounts = splitIncludedIva(expense.amount);
+    const amounts = splitExpenseAmounts(expense);
     expenseTotals.base = toMoney(expenseTotals.base + amounts.base);
     expenseTotals.iva = toMoney(expenseTotals.iva + amounts.iva);
     expenseTotals.total = toMoney(expenseTotals.total + amounts.total);
@@ -683,6 +714,7 @@ const buildBillingWorkbook = (data, period) => {
       amounts.total,
       amounts.base,
       amounts.iva,
+      expense?.sinIva ? "Sí" : "No",
     ]);
   });
 
@@ -702,11 +734,36 @@ const buildBillingWorkbook = (data, period) => {
     ["Ventas menos gastos", "", "", toMoney(salesIva - expenseTotals.iva), toMoney(salesTotal - expenseTotals.total)],
   ];
 
+  if (period.kind === "month") {
+    const rendimiento = toMoney(salesBase - expenseTotals.base);
+    const irpf = rendimiento > 0 ? toMoney(rendimiento * 0.2) : 0;
+    const restante = toMoney(rendimiento - irpf);
+    const laura = toMoney(restante * 0.2);
+    const yo = toMoney(restante - laura);
+    const cuentaIva = toMoney(salesIva - expenseTotals.iva);
+    summaryRows.push(
+      [],
+      [],
+      ["A ingresar en las cuentas", "Mismo mes fiscal que el resumen de arriba"],
+      ["Ventas del mes con IVA", salesTotal],
+      ["Base sin IVA", salesBase],
+      ["Gastos del mes sin IVA", expenseTotals.base],
+      ["Rendimiento (base menos gastos)", rendimiento],
+      ["IRPF 20% del rendimiento", irpf],
+      ["Restante después del IRPF", restante],
+      [],
+      ["Cuenta IVA", cuentaIva],
+      ["Cuenta IRPF", irpf],
+      ["Laura 20%", laura],
+      ["Yo 80%", yo]
+    );
+  }
+
   const workbook = XLSX.utils.book_new();
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
   const salesSheet = XLSX.utils.aoa_to_sheet(saleRows);
   const expenseSheet = XLSX.utils.aoa_to_sheet(expenseRows);
-  summarySheet["!cols"] = [{ wch: 28 }, { wch: 16 }, { wch: 18 }, { wch: 14 }, { wch: 20 }];
+  summarySheet["!cols"] = [{ wch: 36 }, { wch: 42 }, { wch: 18 }, { wch: 14 }, { wch: 20 }];
   salesSheet["!cols"] = [
     { wch: 12 },
     { wch: 12 },
@@ -717,7 +774,7 @@ const buildBillingWorkbook = (data, period) => {
     { wch: 12 },
     { wch: 12 },
   ];
-  expenseSheet["!cols"] = [{ wch: 12 }, { wch: 48 }, { wch: 20 }, { wch: 18 }, { wch: 12 }];
+  expenseSheet["!cols"] = [{ wch: 12 }, { wch: 48 }, { wch: 14 }, { wch: 18 }, { wch: 12 }, { wch: 12 }];
   XLSX.utils.book_append_sheet(workbook, summarySheet, "Resumen");
   XLSX.utils.book_append_sheet(workbook, salesSheet, "Ventas");
   XLSX.utils.book_append_sheet(workbook, expenseSheet, "Gastos");
@@ -811,6 +868,7 @@ app.get("/api/dashboard/bootstrap", dashboardAuth, (_req, res) => {
     storageItems: data.storageItems,
     orders: data.orders,
     expenses: data.expenses,
+    stock: data.stock,
     summary,
   });
 });
@@ -877,11 +935,12 @@ app.post(
       return;
     }
 
-    const normalizedData = {
+    const normalizedData = syncStockWithStorage({
       storageItems: restoredData.storageItems,
       orders: restoredData.orders,
       expenses: restoredData.expenses,
-    };
+      stock: normalizeStockMap(restoredData.stock),
+    });
     writeDashboardDb(normalizedData);
     restoreDashboardImagesFromBackup(parsed?.images);
 
@@ -892,6 +951,7 @@ app.post(
         storageItems: normalizedData.storageItems.length,
         orders: normalizedData.orders.length,
         expenses: normalizedData.expenses.length,
+        stockItems: Object.keys(normalizedData.stock).length,
       },
     });
   }
@@ -918,6 +978,7 @@ app.post("/api/dashboard/storage", dashboardAuth, dashboardImageUpload.single("i
     createdAt: new Date().toISOString(),
   };
   data.storageItems.unshift(item);
+  syncStockWithStorage(data);
   writeDashboardDb(data);
   res.status(201).json(item);
 });
@@ -955,8 +1016,30 @@ app.delete("/api/dashboard/storage/:id", dashboardAuth, (req, res) => {
     res.status(404).json({ error: "Articulo no encontrado." });
     return;
   }
+  syncStockWithStorage(data);
   writeDashboardDb(data);
   res.json({ ok: true });
+});
+
+app.patch("/api/dashboard/stock/:id", dashboardAuth, (req, res) => {
+  const data = readDashboardDb();
+  const item = data.storageItems.find((row) => row.id === req.params.id);
+  if (!item) {
+    res.status(404).json({ error: "Articulo no encontrado." });
+    return;
+  }
+  syncStockWithStorage(data);
+  if (req.body?.qty !== undefined) {
+    data.stock[item.id] = Math.max(0, Math.floor(Number(req.body.qty) || 0));
+  } else if (req.body?.delta !== undefined) {
+    const delta = Math.floor(Number(req.body.delta) || 0);
+    data.stock[item.id] = Math.max(0, (data.stock[item.id] || 0) + delta);
+  } else {
+    res.status(400).json({ error: "Indica qty o delta para actualizar el stock." });
+    return;
+  }
+  writeDashboardDb(data);
+  res.json({ itemId: item.id, title: item.title, qty: data.stock[item.id] });
 });
 
 app.post("/api/dashboard/orders", dashboardAuth, (req, res) => {
@@ -1067,11 +1150,27 @@ app.post("/api/dashboard/expenses", dashboardAuth, (req, res) => {
     id: buildId("expense"),
     title,
     amount,
+    sinIva: req.body?.sinIva === true || req.body?.sinIva === "true",
     createdAt: new Date().toISOString(),
   };
   data.expenses.unshift(expense);
   writeDashboardDb(data);
   res.status(201).json(expense);
+});
+
+app.patch("/api/dashboard/expenses/:id", dashboardAuth, (req, res) => {
+  const data = readDashboardDb();
+  const expense = data.expenses.find((row) => row.id === req.params.id);
+  if (!expense) {
+    res.status(404).json({ error: "Gasto no encontrado." });
+    return;
+  }
+  if (req.body?.sinIva !== undefined) {
+    expense.sinIva = req.body.sinIva === true || req.body.sinIva === "true";
+  }
+  expense.updatedAt = new Date().toISOString();
+  writeDashboardDb(data);
+  res.json(expense);
 });
 
 app.delete("/api/dashboard/expenses/:id", dashboardAuth, (req, res) => {

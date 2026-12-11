@@ -7,6 +7,7 @@ const state = {
   storageItems: [],
   orders: [],
   expenses: [],
+  stock: {},
   summary: null,
 };
 
@@ -158,19 +159,36 @@ const uploadBackupFile = async (file) => {
   return payload;
 };
 
+const getStockQty = (itemId) => Math.max(0, Math.floor(Number(state.stock?.[itemId]) || 0));
+
+const stockClassForQty = (qty) => (qty > 0 ? "stock-ok" : "stock-empty");
+
+const applySelectStockStyle = (select) => {
+  select.classList.remove("stock-ok", "stock-empty");
+  const selected = select.options[select.selectedIndex];
+  if (!selected?.value) return;
+  const qty = getStockQty(selected.value);
+  select.classList.add(stockClassForQty(qty));
+};
+
 const renderStorageSelect = () => {
   document.querySelectorAll(".order-item-select").forEach((select) => {
     const current = select.value;
     select.innerHTML = '<option value="">Selecciona articulo de Storage</option>';
     state.storageItems.forEach((item) => {
+      const qty = getStockQty(item.id);
       const option = document.createElement("option");
       option.value = item.id;
-      option.textContent = `${item.title} (${moneyFmt.format(item.price)})`;
+      option.textContent = `${item.title} (${moneyFmt.format(item.price)}) · Stock ${qty}`;
       option.dataset.title = item.title;
       option.dataset.price = item.price;
+      option.dataset.stock = String(qty);
+      option.className = stockClassForQty(qty);
+      option.style.color = qty > 0 ? "#1b9c5a" : "#c73e3e";
       select.appendChild(option);
     });
     if (current) select.value = current;
+    applySelectStockStyle(select);
   });
 };
 
@@ -184,17 +202,19 @@ const renderPendingOrderItems = () => {
     }
 
     const rows = items
-      .map(
-        (item, index) => `
+      .map((item, index) => {
+        const stockQty = item.itemId ? getStockQty(item.itemId) : 0;
+        const titleClass = stockClassForQty(stockQty);
+        return `
       <tr>
-        <td>${escapeHtml(item.title)}</td>
+        <td><span class="pending-item-title ${titleClass}">${escapeHtml(item.title)}</span></td>
         <td>${item.qty}</td>
         <td>${moneyFmt.format(item.unitPrice)}</td>
         <td>${moneyFmt.format(item.unitPrice * item.qty)}</td>
         <td><button class="danger" type="button" data-remove-line="${index}" data-pending-channel="${channel}">Quitar</button></td>
       </tr>
-    `
-      )
+    `;
+      })
       .join("");
     const total = items.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
     root.innerHTML = `
@@ -248,6 +268,54 @@ const renderStorage = () => {
     `;
     root.appendChild(card);
   });
+};
+
+const renderStock = () => {
+  const root = $("#stockList");
+  if (!state.storageItems.length) {
+    root.innerHTML = "<div style='padding:10px'>Sin articulos en Storage. Añade productos y aparecerán aquí.</div>";
+    return;
+  }
+
+  const rows = state.storageItems
+    .map((item) => {
+      const qty = getStockQty(item.id);
+      const nameClass = stockClassForQty(qty);
+      return `
+      <tr>
+        <td class="stock-name ${nameClass}">${escapeHtml(item.title)}</td>
+        <td>
+          <div class="stock-controls">
+            <button type="button" data-stock-delta="${item.id}" data-delta="-1" aria-label="Quitar unidad">−</button>
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value="${qty}"
+              data-stock-qty="${item.id}"
+              aria-label="Cantidad en stock"
+            />
+            <button type="button" data-stock-delta="${item.id}" data-delta="1" aria-label="Añadir unidad">+</button>
+          </div>
+        </td>
+        <td class="${nameClass}"><span class="stock-qty">${qty}</span></td>
+      </tr>
+    `;
+    })
+    .join("");
+
+  root.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Articulo</th>
+          <th>Ajustar</th>
+          <th>Disponible</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
 };
 
 const buildOrderChecks = (order) => `
@@ -342,8 +410,11 @@ const renderMovements = () => {
     .map(
       (row) => `
     <tr>
-      <td>${row.title}</td>
+      <td>${escapeHtml(row.title)}</td>
       <td>${moneyFmt.format(row.amount)}</td>
+      <td><label class="checks"><input type="checkbox" data-expense-sin-iva="${row.id}" ${
+        row.sinIva ? "checked" : ""
+      }/> Sin IVA</label></td>
       <td><button class="danger" type="button" data-remove-expense="${row.id}">Eliminar</button></td>
     </tr>
   `
@@ -355,6 +426,7 @@ const renderMovements = () => {
         <tr>
           <th>Gasto</th>
           <th>Importe</th>
+          <th>IVA</th>
           <th></th>
         </tr>
       </thead>
@@ -397,6 +469,7 @@ const renderAll = () => {
   renderStorageSelect();
   renderPendingOrderItems();
   renderStorage();
+  renderStock();
   renderOrders();
   renderMovements();
   renderSummary();
@@ -437,8 +510,21 @@ const loadData = async () => {
   state.storageItems = data.storageItems || [];
   state.orders = data.orders || [];
   state.expenses = data.expenses || [];
+  state.stock = data.stock || {};
   state.summary = data.summary || null;
   renderAll();
+};
+
+const updateStockQty = async (itemId, qty) => {
+  const result = await api(`/api/dashboard/stock/${itemId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ qty }),
+  });
+  state.stock[itemId] = result.qty;
+  renderStock();
+  renderStorageSelect();
+  renderPendingOrderItems();
 };
 
 const saveStorage = async (form) => {
@@ -486,6 +572,7 @@ const saveExpense = async (form) => {
   const body = {
     title: form.title.value,
     amount: Number(form.amount.value),
+    sinIva: form.sinIva.checked,
   };
   await api("/api/dashboard/expenses", {
     method: "POST",
@@ -555,7 +642,9 @@ const wireForms = () => {
     });
 
     form.querySelector(".order-item-select").addEventListener("change", (event) => {
-      const selected = event.currentTarget.options[event.currentTarget.selectedIndex];
+      const select = event.currentTarget;
+      const selected = select.options[select.selectedIndex];
+      applySelectStockStyle(select);
       if (!selected || !selected.value) return;
       form.querySelector(".order-price").value = selected.dataset.price || "";
     });
@@ -623,6 +712,7 @@ const wireListActions = () => {
     const orderId = event.target.dataset.removeOrder;
     const expenseId = event.target.dataset.removeExpense;
     const removeLine = event.target.dataset.removeLine;
+    const stockItemId = event.target.dataset.stockDelta;
     try {
       if (removeLine !== undefined) {
         const channel = event.target.dataset.pendingChannel;
@@ -630,6 +720,11 @@ const wireListActions = () => {
           pendingOrderItems[channel].splice(Number(removeLine), 1);
           renderPendingOrderItems();
         }
+      }
+      if (stockItemId) {
+        const delta = Number(event.target.dataset.delta || 0);
+        const nextQty = Math.max(0, getStockQty(stockItemId) + delta);
+        await updateStockQty(stockItemId, nextQty);
       }
       if (storageId) {
         await api(`/api/dashboard/storage/${storageId}`, { method: "DELETE" });
@@ -649,6 +744,35 @@ const wireListActions = () => {
   });
 
   document.body.addEventListener("change", async (event) => {
+    const stockQtyId = event.target.dataset.stockQty;
+    if (stockQtyId) {
+      try {
+        const nextQty = Math.max(0, Math.floor(Number(event.target.value) || 0));
+        event.target.value = String(nextQty);
+        await updateStockQty(stockQtyId, nextQty);
+      } catch (error) {
+        event.target.value = String(getStockQty(stockQtyId));
+        alert(error.message);
+      }
+      return;
+    }
+
+    const expenseSinIvaId = event.target.dataset.expenseSinIva;
+    if (expenseSinIvaId) {
+      try {
+        await api(`/api/dashboard/expenses/${expenseSinIvaId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sinIva: event.target.checked }),
+        });
+        await loadData();
+      } catch (error) {
+        event.target.checked = !event.target.checked;
+        alert(error.message);
+      }
+      return;
+    }
+
     const storageHiddenId = event.target.dataset.storageHidden;
     if (storageHiddenId) {
       try {
@@ -707,7 +831,7 @@ const bootstrap = async () => {
     const file = event.target.files?.[0];
     if (!file) return;
     const confirmed = confirm(
-      "Vas a sobrescribir todos los datos actuales (storage, pedidos y gastos). ¿Continuar?"
+      "Vas a sobrescribir todos los datos actuales (storage, stock, pedidos y gastos). ¿Continuar?"
     );
     if (!confirmed) {
       event.target.value = "";
