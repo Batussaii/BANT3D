@@ -409,6 +409,16 @@ const syncStockWithStorage = (data) => {
   return data;
 };
 
+const deductStockForOrderItems = (data, items = []) => {
+  syncStockWithStorage(data);
+  items.forEach((item) => {
+    const itemId = typeof item?.itemId === "string" ? item.itemId.trim() : "";
+    if (!itemId || data.stock[itemId] === undefined) return;
+    const qty = Math.max(1, Math.floor(Number(item?.qty) || 1));
+    data.stock[itemId] = Math.max(0, (data.stock[itemId] || 0) - qty);
+  });
+};
+
 const getStorageImageNames = (storageItems = []) =>
   storageItems
     .map((item) =>
@@ -1080,6 +1090,7 @@ app.post("/api/dashboard/orders", dashboardAuth, (req, res) => {
     updatedAt: new Date().toISOString(),
   };
   data.orders.unshift(order);
+  deductStockForOrderItems(data, items);
   writeDashboardDb(data);
   res.status(201).json(order);
 });
