@@ -281,9 +281,17 @@ const renderStock = () => {
     .map((item) => {
       const qty = getStockQty(item.id);
       const nameClass = stockClassForQty(qty);
+      const thumb = item.imageUrl
+        ? `<img class="stock-thumb" src="${escapeHtml(item.imageUrl)}" alt="" loading="lazy" />`
+        : `<span class="stock-thumb stock-thumb-empty" aria-hidden="true"></span>`;
       return `
       <tr>
-        <td class="stock-name ${nameClass}">${escapeHtml(item.title)}</td>
+        <td>
+          <div class="stock-article ${nameClass}">
+            ${thumb}
+            <span class="stock-name">${escapeHtml(item.title)}</span>
+          </div>
+        </td>
         <td>
           <div class="stock-controls">
             <button type="button" data-stock-delta="${item.id}" data-delta="-1" aria-label="Quitar unidad">−</button>

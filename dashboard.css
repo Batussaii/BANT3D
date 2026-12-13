@@ -303,9 +303,31 @@ td {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }
 
+.stock-article {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+
+.stock-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #eef0f7;
+  display: block;
+}
+
+.stock-thumb-empty {
+  border: 1px solid #e0e3ef;
+}
+
 .stock-name {
   font-weight: 600;
   white-space: normal;
+  line-height: 1.2;
 }
 
 .stock-controls {
