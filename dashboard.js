@@ -599,23 +599,32 @@ const buildPrevencionRows = (range) => {
       const stockIdeal = Math.max(1, Math.ceil(avgPerMonth * 2));
 
       let motivo = "Demanda estable en el periodo";
+      let stockMinimo = 3;
       let stockRecomendado = Math.max(1, Math.ceil(avgPerMonth * 0.75));
       if (trendRatio >= 1.25 || (recentShare >= 0.55 && row.recent >= 3)) {
         // Alta: ~1 mes del ritmo reciente (prioridad de fabricación).
         motivo = "Alta demanda reciente";
+        stockMinimo = Math.min(5, Math.max(4, Math.ceil(Math.min(avgPerMonth, 5))));
         stockRecomendado = Math.max(2, Math.ceil(Math.max(avgPerMonth, recentPerMonth) * 1));
       } else if (trendRatio <= 0.6 || row.recent === 0) {
         // Baja: ~0,5 meses del ritmo medio (mantener mínimo, no sobreproducir).
         motivo = "Baja demanda en el tiempo";
+        stockMinimo = row.total >= 5 ? 2 : 1;
         stockRecomendado = Math.max(1, Math.ceil(avgPerMonth * 0.5));
+      } else {
+        stockMinimo = Math.min(4, Math.max(2, Math.ceil(Math.min(avgPerMonth, 4))));
       }
-      stockRecomendado = Math.min(stockRecomendado, Math.max(stockIdeal, 3));
+      stockMinimo = Math.min(5, Math.max(1, stockMinimo));
+      stockRecomendado = Math.max(stockMinimo, Math.min(stockRecomendado, Math.max(stockIdeal, 3)));
 
       const stockActual = row.itemId ? getStockQty(row.itemId) : 0;
       const delta = stockRecomendado - stockActual;
       let estado = "OK";
       let estadoClass = "prevencion-status-ok";
-      if (delta >= 2) {
+      if (stockActual < stockMinimo) {
+        estado = `Bajo mínimo (−${stockMinimo - stockActual})`;
+        estadoClass = "prevencion-status-low";
+      } else if (delta >= 2) {
         estado = `Faltan ${delta}`;
         estadoClass = "prevencion-status-low";
       } else if (delta <= -3) {
@@ -627,12 +636,13 @@ const buildPrevencionRows = (range) => {
         ...row,
         activeMonths,
         stockActual,
+        stockMinimo,
         stockIdeal,
         stockRecomendado,
         motivo,
         estado,
         estadoClass,
-        priority: delta,
+        priority: stockActual < stockMinimo ? stockMinimo - stockActual + 100 : delta,
       };
     })
     .sort((a, b) => b.priority - a.priority || b.recent - a.recent || b.total - a.total);
@@ -653,8 +663,8 @@ const renderPrevencionReport = (payload, range) => {
     <h3>Estimación realizada</h3>
     <p>
       Periodo analizado: <strong>${escapeHtml(range.label)}</strong>.
-      Se pondera más lo vendido en los últimos 60 días. Stock ideal ≈ 2 meses del ritmo
-      medio; recomendado ≈ 1 mes si hay alta demanda reciente o ≈ 0,5 si baja.
+      Se pondera más lo vendido en los últimos 60 días. Stock mínimo siempre entre 1 y 5.
+      Ideal ≈ 2 meses del ritmo medio; recomendado ≈ 1 mes si hay alta demanda o ≈ 0,5 si baja.
     </p>
     <div class="prevencion-cards">
       <article class="prevencion-card">Pedidos analizados<strong>${ordersCount}</strong></article>
@@ -686,6 +696,7 @@ const renderPrevencionReport = (payload, range) => {
         <td>${row.total}</td>
         <td>${formatMonthsLabel(row.activeMonths)}</td>
         <td>${row.stockActual}</td>
+        <td>${row.stockMinimo}</td>
         <td>${row.stockIdeal}</td>
         <td><strong>${row.stockRecomendado}</strong></td>
         <td class="prevencion-motivo">${escapeHtml(row.motivo)}</td>
@@ -703,6 +714,7 @@ const renderPrevencionReport = (payload, range) => {
           <th>Total vendido</th>
           <th>Tiempo activo</th>
           <th>Stock actual</th>
+          <th>Stock mínimo</th>
           <th>Stock ideal</th>
           <th>Stock recomendado</th>
           <th>Motivo</th>
