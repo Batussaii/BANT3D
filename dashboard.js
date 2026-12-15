@@ -644,36 +644,71 @@ const buildPrevencionRows = (range) => {
         estadoClass,
         priority: stockActual < stockMinimo ? stockMinimo - stockActual + 100 : delta,
       };
-    })
-    .sort((a, b) => b.priority - a.priority || b.recent - a.recent || b.total - a.total);
+    });
 
   return { rows, ordersCount: ordersInRange.length };
 };
 
-const renderPrevencionReport = (payload, range) => {
-  const summary = $("#prevencionSummary");
-  const report = $("#prevencionReport");
-  const { rows, ordersCount } = payload;
-  const need = rows.filter((row) => row.priority >= 2).length;
-  const ok = rows.filter((row) => row.priority < 2 && row.priority > -3).length;
-  const excess = rows.filter((row) => row.priority <= -3).length;
+const prevencionState = {
+  rows: [],
+  range: null,
+  ordersCount: 0,
+  sortKey: "total",
+  sortDir: "desc",
+};
 
-  summary.hidden = false;
-  summary.innerHTML = `
-    <h3>Estimación realizada</h3>
-    <p>
-      Periodo analizado: <strong>${escapeHtml(range.label)}</strong>.
-      Se pondera más lo vendido en los últimos 60 días. Stock mínimo siempre entre 1 y 5.
-      Ideal ≈ 2 meses del ritmo medio; recomendado ≈ 1 mes si hay alta demanda o ≈ 0,5 si baja.
-    </p>
-    <div class="prevencion-cards">
-      <article class="prevencion-card">Pedidos analizados<strong>${ordersCount}</strong></article>
-      <article class="prevencion-card">Artículos con ventas<strong>${rows.length}</strong></article>
-      <article class="prevencion-card">Prioridad fabricar<strong>${need}</strong></article>
-      <article class="prevencion-card">En rango OK<strong>${ok}</strong></article>
-      <article class="prevencion-card">Posible exceso<strong>${excess}</strong></article>
-    </div>
-  `;
+const prevencionSortValue = (row, key) => {
+  switch (key) {
+    case "title":
+      return String(row.title || "").toLowerCase();
+    case "total":
+      return Number(row.total) || 0;
+    case "activeMonths":
+      return Number(row.activeMonths) || 0;
+    case "stockActual":
+      return Number(row.stockActual) || 0;
+    case "stockMinimo":
+      return Number(row.stockMinimo) || 0;
+    case "stockIdeal":
+      return Number(row.stockIdeal) || 0;
+    case "stockRecomendado":
+      return Number(row.stockRecomendado) || 0;
+    case "motivo":
+      return String(row.motivo || "").toLowerCase();
+    case "estado":
+      return Number(row.priority) || 0;
+    default:
+      return Number(row.total) || 0;
+  }
+};
+
+const sortPrevencionRows = (rows, sortKey, sortDir) => {
+  const dir = sortDir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const va = prevencionSortValue(a, sortKey);
+    const vb = prevencionSortValue(b, sortKey);
+    if (typeof va === "string" || typeof vb === "string") {
+      const cmp = String(va).localeCompare(String(vb), "es", { sensitivity: "base" });
+      if (cmp !== 0) return cmp * dir;
+    } else if (va !== vb) {
+      return (va - vb) * dir;
+    }
+    return (b.total || 0) - (a.total || 0);
+  });
+};
+
+const prevencionSortMark = (key) => {
+  if (prevencionState.sortKey !== key) return "";
+  return prevencionState.sortDir === "asc" ? " ↑" : " ↓";
+};
+
+const renderPrevencionTable = () => {
+  const report = $("#prevencionReport");
+  const rows = sortPrevencionRows(
+    prevencionState.rows,
+    prevencionState.sortKey,
+    prevencionState.sortDir
+  );
 
   if (!rows.length) {
     report.innerHTML = "<div style='padding:10px'>No hay ventas en ese arco de tiempo.</div>";
@@ -707,23 +742,56 @@ const renderPrevencionReport = (payload, range) => {
     .join("");
 
   report.innerHTML = `
-    <table>
+    <table class="prevencion-table">
       <thead>
         <tr>
-          <th>Artículo</th>
-          <th>Total vendido</th>
-          <th>Tiempo activo</th>
-          <th>Stock actual</th>
-          <th>Stock mínimo</th>
-          <th>Stock ideal</th>
-          <th>Stock recomendado</th>
-          <th>Motivo</th>
-          <th>Acción</th>
+          <th><button type="button" class="prevencion-sort" data-sort="title">Artículo${prevencionSortMark("title")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="total">Total vendido${prevencionSortMark("total")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="activeMonths">Tiempo activo${prevencionSortMark("activeMonths")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="stockActual">Stock actual${prevencionSortMark("stockActual")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="stockMinimo">Stock mínimo${prevencionSortMark("stockMinimo")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="stockIdeal">Stock ideal${prevencionSortMark("stockIdeal")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="stockRecomendado">Stock recomendado${prevencionSortMark("stockRecomendado")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="motivo">Motivo${prevencionSortMark("motivo")}</button></th>
+          <th><button type="button" class="prevencion-sort" data-sort="estado">Acción${prevencionSortMark("estado")}</button></th>
         </tr>
       </thead>
       <tbody>${body}</tbody>
     </table>
   `;
+};
+
+const renderPrevencionReport = (payload, range) => {
+  const summary = $("#prevencionSummary");
+  const { rows, ordersCount } = payload;
+  const need = rows.filter((row) => row.priority >= 2).length;
+  const ok = rows.filter((row) => row.priority < 2 && row.priority > -3).length;
+  const excess = rows.filter((row) => row.priority <= -3).length;
+
+  prevencionState.rows = rows;
+  prevencionState.range = range;
+  prevencionState.ordersCount = ordersCount;
+  prevencionState.sortKey = "total";
+  prevencionState.sortDir = "desc";
+
+  summary.hidden = false;
+  summary.innerHTML = `
+    <h3>Estimación realizada</h3>
+    <p>
+      Periodo analizado: <strong>${escapeHtml(range.label)}</strong>.
+      Se pondera más lo vendido en los últimos 60 días. Stock mínimo siempre entre 1 y 5.
+      Ideal ≈ 2 meses del ritmo medio; recomendado ≈ 1 mes si hay alta demanda o ≈ 0,5 si baja.
+    </p>
+    <div class="prevencion-cards">
+      <article class="prevencion-card">Pedidos analizados<strong>${ordersCount}</strong></article>
+      <article class="prevencion-card">Artículos con ventas<strong>${rows.length}</strong></article>
+      <article class="prevencion-card">Prioridad fabricar<strong>${need}</strong></article>
+      <article class="prevencion-card">En rango OK<strong>${ok}</strong></article>
+      <article class="prevencion-card">Posible exceso<strong>${excess}</strong></article>
+    </div>
+  `;
+
+  renderPrevencionTable();
 };
 
 const syncPrevencionFormFields = () => {
@@ -960,6 +1028,19 @@ const wireForms = () => {
     } catch (error) {
       alert(error.message);
     }
+  });
+  $("#prevencionReport").addEventListener("click", (event) => {
+    const button = event.target.closest(".prevencion-sort");
+    if (!button) return;
+    const sortKey = button.dataset.sort;
+    if (!sortKey || !prevencionState.rows.length) return;
+    if (prevencionState.sortKey === sortKey) {
+      prevencionState.sortDir = prevencionState.sortDir === "desc" ? "asc" : "desc";
+    } else {
+      prevencionState.sortKey = sortKey;
+      prevencionState.sortDir = "desc";
+    }
+    renderPrevencionTable();
   });
 
   $("#billingMonthForm").addEventListener("submit", async (event) => {

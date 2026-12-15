@@ -484,6 +484,27 @@ option.stock-empty {
   font-weight: 700;
 }
 
+.prevencion-table th {
+  padding: 0;
+}
+
+.prevencion-sort {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  padding: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.prevencion-sort:hover {
+  color: #232b7c;
+}
+
 @media (max-width: 640px) {
   .topbar {
     gap: 10px;
