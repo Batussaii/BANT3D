@@ -159,12 +159,25 @@ const uploadBackupFile = async (file) => {
   return payload;
 };
 
-const getStockQty = (itemId) => Math.max(0, Math.floor(Number(state.stock?.[itemId]) || 0));
+const getStockQty = (itemId) => {
+  const parsed = Number(state.stock?.[itemId]);
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : 0;
+};
 
-const stockClassForQty = (qty) => (qty > 0 ? "stock-ok" : "stock-empty");
+const stockClassForQty = (qty) => {
+  if (qty > 0) return "stock-ok";
+  if (qty < 0) return qty <= -3 ? "stock-debt-urgent" : "stock-debt";
+  return "stock-empty";
+};
+
+const stockColorForQty = (qty) => {
+  if (qty > 0) return "#1b9c5a";
+  if (qty < 0) return qty <= -3 ? "#9a3412" : "#d97706";
+  return "#c73e3e";
+};
 
 const applySelectStockStyle = (select) => {
-  select.classList.remove("stock-ok", "stock-empty");
+  select.classList.remove("stock-ok", "stock-empty", "stock-debt", "stock-debt-urgent");
   const selected = select.options[select.selectedIndex];
   if (!selected?.value) return;
   const qty = getStockQty(selected.value);
@@ -184,7 +197,7 @@ const renderStorageSelect = () => {
       option.dataset.price = item.price;
       option.dataset.stock = String(qty);
       option.className = stockClassForQty(qty);
-      option.style.color = qty > 0 ? "#1b9c5a" : "#c73e3e";
+      option.style.color = stockColorForQty(qty);
       select.appendChild(option);
     });
     if (current) select.value = current;
@@ -277,10 +290,25 @@ const renderStock = () => {
     return;
   }
 
-  const rows = state.storageItems
-    .map((item) => {
-      const qty = getStockQty(item.id);
+  const rows = [...state.storageItems]
+    .map((item) => ({ item, qty: getStockQty(item.id) }))
+    .sort((a, b) => {
+      // Negativos primero (más deuda = más prioridad), luego 0, luego positivos.
+      if (a.qty < 0 && b.qty >= 0) return -1;
+      if (b.qty < 0 && a.qty >= 0) return 1;
+      if (a.qty < 0 && b.qty < 0) return a.qty - b.qty;
+      if (a.qty === 0 && b.qty !== 0) return -1;
+      if (b.qty === 0 && a.qty !== 0) return 1;
+      return a.item.title.localeCompare(b.item.title, "es", { sensitivity: "base" });
+    })
+    .map(({ item, qty }) => {
       const nameClass = stockClassForQty(qty);
+      const priority =
+        qty < 0
+          ? `<span class="stock-priority">Fabricar ${Math.abs(qty)}</span>`
+          : qty === 0
+            ? `<span class="stock-priority stock-priority-zero">Sin stock</span>`
+            : "";
       const thumb = item.imageUrl
         ? `<img class="stock-thumb" src="${escapeHtml(item.imageUrl)}" alt="" loading="lazy" />`
         : `<span class="stock-thumb stock-thumb-empty" aria-hidden="true"></span>`;
@@ -297,7 +325,6 @@ const renderStock = () => {
             <button type="button" data-stock-delta="${item.id}" data-delta="-1" aria-label="Quitar unidad">−</button>
             <input
               type="number"
-              min="0"
               step="1"
               value="${qty}"
               data-stock-qty="${item.id}"
@@ -306,7 +333,7 @@ const renderStock = () => {
             <button type="button" data-stock-delta="${item.id}" data-delta="1" aria-label="Añadir unidad">+</button>
           </div>
         </td>
-        <td class="${nameClass}"><span class="stock-qty">${qty}</span></td>
+        <td class="${nameClass}"><span class="stock-qty">${qty}</span> ${priority}</td>
       </tr>
     `;
     })
@@ -1091,7 +1118,7 @@ const wireListActions = () => {
       }
       if (stockItemId) {
         const delta = Number(event.target.dataset.delta || 0);
-        const nextQty = Math.max(0, getStockQty(stockItemId) + delta);
+        const nextQty = getStockQty(stockItemId) + delta;
         await updateStockQty(stockItemId, nextQty);
       }
       if (storageId) {
@@ -1115,7 +1142,8 @@ const wireListActions = () => {
     const stockQtyId = event.target.dataset.stockQty;
     if (stockQtyId) {
       try {
-        const nextQty = Math.max(0, Math.floor(Number(event.target.value) || 0));
+        const parsed = Number(event.target.value);
+        const nextQty = Number.isFinite(parsed) ? Math.trunc(parsed) : 0;
         event.target.value = String(nextQty);
         await updateStockQty(stockQtyId, nextQty);
       } catch (error) {

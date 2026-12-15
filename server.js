@@ -393,7 +393,8 @@ const normalizeStockMap = (stock) => {
   const next = {};
   Object.entries(stock).forEach(([itemId, qty]) => {
     if (typeof itemId !== "string" || !itemId.trim()) return;
-    next[itemId] = Math.max(0, Math.floor(Number(qty) || 0));
+    const parsed = Number(qty);
+    next[itemId] = Number.isFinite(parsed) ? Math.trunc(parsed) : 0;
   });
   return next;
 };
@@ -415,7 +416,8 @@ const deductStockForOrderItems = (data, items = []) => {
     const itemId = typeof item?.itemId === "string" ? item.itemId.trim() : "";
     if (!itemId || data.stock[itemId] === undefined) return;
     const qty = Math.max(1, Math.floor(Number(item?.qty) || 1));
-    data.stock[itemId] = Math.max(0, (data.stock[itemId] || 0) - qty);
+    // Puede quedar en negativo: marca deuda de fabricación.
+    data.stock[itemId] = (data.stock[itemId] || 0) - qty;
   });
 };
 
@@ -1040,10 +1042,11 @@ app.patch("/api/dashboard/stock/:id", dashboardAuth, (req, res) => {
   }
   syncStockWithStorage(data);
   if (req.body?.qty !== undefined) {
-    data.stock[item.id] = Math.max(0, Math.floor(Number(req.body.qty) || 0));
+    const parsed = Number(req.body.qty);
+    data.stock[item.id] = Number.isFinite(parsed) ? Math.trunc(parsed) : 0;
   } else if (req.body?.delta !== undefined) {
-    const delta = Math.floor(Number(req.body.delta) || 0);
-    data.stock[item.id] = Math.max(0, (data.stock[item.id] || 0) + delta);
+    const delta = Math.trunc(Number(req.body.delta) || 0);
+    data.stock[item.id] = (data.stock[item.id] || 0) + delta;
   } else {
     res.status(400).json({ error: "Indica qty o delta para actualizar el stock." });
     return;

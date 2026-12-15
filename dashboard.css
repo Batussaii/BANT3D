@@ -367,13 +367,48 @@ td {
   color: #c73e3e;
 }
 
+.stock-debt {
+  color: #d97706;
+}
+
+.stock-debt-urgent {
+  color: #9a3412;
+}
+
+.stock-priority {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: #c2410c;
+  vertical-align: middle;
+}
+
+.stock-debt-urgent .stock-priority,
+td.stock-debt-urgent .stock-priority {
+  background: #fff1f2;
+  color: #9a3412;
+}
+
+.stock-priority-zero {
+  background: #fef2f2;
+  color: #c73e3e;
+}
+
 .order-item-select.stock-ok,
-.order-item-select.stock-empty {
+.order-item-select.stock-empty,
+.order-item-select.stock-debt,
+.order-item-select.stock-debt-urgent {
   font-weight: 600;
 }
 
 .pending-item-title.stock-ok,
-.pending-item-title.stock-empty {
+.pending-item-title.stock-empty,
+.pending-item-title.stock-debt,
+.pending-item-title.stock-debt-urgent {
   font-weight: 600;
 }
 
@@ -383,6 +418,14 @@ option.stock-ok {
 
 option.stock-empty {
   color: #c73e3e;
+}
+
+option.stock-debt {
+  color: #d97706;
+}
+
+option.stock-debt-urgent {
+  color: #9a3412;
 }
 
 .prevencion-form {
