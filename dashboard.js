@@ -473,6 +473,258 @@ const renderSummary = () => {
   });
 };
 
+const MS_DAY = 24 * 60 * 60 * 1000;
+const MS_MONTH = 30.44 * MS_DAY;
+
+const parseMonthStart = (value) => {
+  const match = String(value || "").match(/^(\d{4})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!year || month < 1 || month > 12) return null;
+  return new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
+};
+
+const parseMonthEnd = (value) => {
+  const start = parseMonthStart(value);
+  if (!start) return null;
+  return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+};
+
+const resolvePrevencionRange = () => {
+  const mode = $("#prevencionRange").value;
+  const now = new Date();
+  if (mode === "all") {
+    return { start: null, end: null, label: "todo el histórico" };
+  }
+  if (mode === "last3" || mode === "last6") {
+    const months = mode === "last3" ? 3 : 6;
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
+    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    return { start, end, label: `últimos ${months} meses` };
+  }
+  if (mode === "custom") {
+    const from = $("#prevencionFrom").value;
+    const to = $("#prevencionTo").value;
+    const start = parseMonthStart(from);
+    const end = parseMonthEnd(to);
+    if (!start || !end || start > end) {
+      throw new Error("Indica un rango Desde/Hasta válido.");
+    }
+    return { start, end, label: `${from} → ${to}` };
+  }
+  const year = Number($("#prevencionYear").value);
+  if (!year) throw new Error("Indica un año válido.");
+  return {
+    start: new Date(Date.UTC(year, 0, 1, 0, 0, 0)),
+    end: new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999)),
+    label: `año ${year}`,
+  };
+};
+
+const orderInRange = (order, range) => {
+  const iso = order?.createdAt || order?.updatedAt;
+  if (!iso) return !range.start && !range.end;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return false;
+  if (range.start && date < range.start) return false;
+  if (range.end && date > range.end) return false;
+  return true;
+};
+
+const formatMonthsLabel = (months) => {
+  const value = Math.max(1, Math.round(months * 10) / 10);
+  if (value === 1) return "1 mes";
+  return `${value} meses`;
+};
+
+const buildPrevencionRows = (range) => {
+  const storageById = new Map(state.storageItems.map((item) => [item.id, item]));
+  const sales = new Map();
+
+  const ordersInRange = state.orders.filter((order) => orderInRange(order, range));
+  ordersInRange.forEach((order) => {
+    const orderDate = new Date(order?.createdAt || order?.updatedAt || 0);
+    normalizeOrderItems(order).forEach((line) => {
+      const storage = line.itemId ? storageById.get(line.itemId) : null;
+      const key = line.itemId || `title:${line.title.toLowerCase()}`;
+      if (!sales.has(key)) {
+        sales.set(key, {
+          key,
+          itemId: line.itemId || null,
+          title: storage?.title || line.title,
+          imageUrl: storage?.imageUrl || "",
+          total: 0,
+          recent: 0,
+          first: null,
+          last: null,
+        });
+      }
+      const row = sales.get(key);
+      row.total += line.qty;
+      if (!Number.isNaN(orderDate.getTime())) {
+        if (!row.first || orderDate < row.first) row.first = orderDate;
+        if (!row.last || orderDate > row.last) row.last = orderDate;
+      }
+    });
+  });
+
+  const analysisEnd = range.end || new Date();
+  const recentStart = new Date(analysisEnd.getTime() - 60 * MS_DAY);
+
+  ordersInRange.forEach((order) => {
+    const orderDate = new Date(order?.createdAt || order?.updatedAt || 0);
+    if (Number.isNaN(orderDate.getTime()) || orderDate < recentStart) return;
+    normalizeOrderItems(order).forEach((line) => {
+      const key = line.itemId || `title:${line.title.toLowerCase()}`;
+      const row = sales.get(key);
+      if (row) row.recent += line.qty;
+    });
+  });
+
+  const rows = [...sales.values()]
+    .filter((row) => row.total > 0)
+    .map((row) => {
+      // Ritmo durante el tiempo en que ese artículo se ha estado vendiendo.
+      const spanMs = row.first && row.last ? Math.max(MS_DAY, row.last - row.first + MS_DAY) : MS_MONTH;
+      const activeMonths = Math.max(1, spanMs / MS_MONTH);
+      const avgPerMonth = row.total / activeMonths;
+      // Ventana reciente fija (~2 meses) para detectar si el mercado pide esto ahora.
+      const recentMonths = Math.max(0.5, Math.min(2, activeMonths));
+      const recentPerMonth = row.recent / recentMonths;
+      const trendRatio = recentPerMonth / Math.max(avgPerMonth, 0.1);
+      const recentShare = row.recent / row.total;
+
+      // Stock ideal: ~2 meses del ritmo medio (colchón típico de fabricación pequeña).
+      const stockIdeal = Math.max(1, Math.ceil(avgPerMonth * 2));
+
+      let motivo = "Demanda estable en el periodo";
+      let stockRecomendado = Math.max(1, Math.ceil(avgPerMonth * 0.75));
+      if (trendRatio >= 1.25 || (recentShare >= 0.55 && row.recent >= 3)) {
+        // Alta: ~1 mes del ritmo reciente (prioridad de fabricación).
+        motivo = "Alta demanda reciente";
+        stockRecomendado = Math.max(2, Math.ceil(Math.max(avgPerMonth, recentPerMonth) * 1));
+      } else if (trendRatio <= 0.6 || row.recent === 0) {
+        // Baja: ~0,5 meses del ritmo medio (mantener mínimo, no sobreproducir).
+        motivo = "Baja demanda en el tiempo";
+        stockRecomendado = Math.max(1, Math.ceil(avgPerMonth * 0.5));
+      }
+      stockRecomendado = Math.min(stockRecomendado, Math.max(stockIdeal, 3));
+
+      const stockActual = row.itemId ? getStockQty(row.itemId) : 0;
+      const delta = stockRecomendado - stockActual;
+      let estado = "OK";
+      let estadoClass = "prevencion-status-ok";
+      if (delta >= 2) {
+        estado = `Faltan ${delta}`;
+        estadoClass = "prevencion-status-low";
+      } else if (delta <= -3) {
+        estado = `Sobran ${Math.abs(delta)}`;
+        estadoClass = "prevencion-status-high";
+      }
+
+      return {
+        ...row,
+        activeMonths,
+        stockActual,
+        stockIdeal,
+        stockRecomendado,
+        motivo,
+        estado,
+        estadoClass,
+        priority: delta,
+      };
+    })
+    .sort((a, b) => b.priority - a.priority || b.recent - a.recent || b.total - a.total);
+
+  return { rows, ordersCount: ordersInRange.length };
+};
+
+const renderPrevencionReport = (payload, range) => {
+  const summary = $("#prevencionSummary");
+  const report = $("#prevencionReport");
+  const { rows, ordersCount } = payload;
+  const need = rows.filter((row) => row.priority >= 2).length;
+  const ok = rows.filter((row) => row.priority < 2 && row.priority > -3).length;
+  const excess = rows.filter((row) => row.priority <= -3).length;
+
+  summary.hidden = false;
+  summary.innerHTML = `
+    <h3>Estimación realizada</h3>
+    <p>
+      Periodo analizado: <strong>${escapeHtml(range.label)}</strong>.
+      Se pondera más lo vendido en los últimos 60 días. Stock ideal ≈ 2 meses del ritmo
+      medio; recomendado ≈ 1 mes si hay alta demanda reciente o ≈ 0,5 si baja.
+    </p>
+    <div class="prevencion-cards">
+      <article class="prevencion-card">Pedidos analizados<strong>${ordersCount}</strong></article>
+      <article class="prevencion-card">Artículos con ventas<strong>${rows.length}</strong></article>
+      <article class="prevencion-card">Prioridad fabricar<strong>${need}</strong></article>
+      <article class="prevencion-card">En rango OK<strong>${ok}</strong></article>
+      <article class="prevencion-card">Posible exceso<strong>${excess}</strong></article>
+    </div>
+  `;
+
+  if (!rows.length) {
+    report.innerHTML = "<div style='padding:10px'>No hay ventas en ese arco de tiempo.</div>";
+    return;
+  }
+
+  const body = rows
+    .map((row) => {
+      const thumb = row.imageUrl
+        ? `<img class="stock-thumb" src="${escapeHtml(row.imageUrl)}" alt="" loading="lazy" />`
+        : `<span class="stock-thumb stock-thumb-empty" aria-hidden="true"></span>`;
+      return `
+      <tr>
+        <td>
+          <div class="prevencion-article">
+            ${thumb}
+            <span class="stock-name">${escapeHtml(row.title)}</span>
+          </div>
+        </td>
+        <td>${row.total}</td>
+        <td>${formatMonthsLabel(row.activeMonths)}</td>
+        <td>${row.stockActual}</td>
+        <td>${row.stockIdeal}</td>
+        <td><strong>${row.stockRecomendado}</strong></td>
+        <td class="prevencion-motivo">${escapeHtml(row.motivo)}</td>
+        <td class="${row.estadoClass}">${escapeHtml(row.estado)}</td>
+      </tr>
+    `;
+    })
+    .join("");
+
+  report.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Artículo</th>
+          <th>Total vendido</th>
+          <th>Tiempo activo</th>
+          <th>Stock actual</th>
+          <th>Stock ideal</th>
+          <th>Stock recomendado</th>
+          <th>Motivo</th>
+          <th>Acción</th>
+        </tr>
+      </thead>
+      <tbody>${body}</tbody>
+    </table>
+  `;
+};
+
+const syncPrevencionFormFields = () => {
+  const mode = $("#prevencionRange").value;
+  const yearField = $("#prevencionYearField");
+  const customFields = $("#prevencionCustomFields");
+  yearField.hidden = mode !== "year";
+  customFields.hidden = mode !== "custom";
+  $("#prevencionYear").required = mode === "year";
+  $("#prevencionFrom").required = mode === "custom";
+  $("#prevencionTo").required = mode === "custom";
+};
+
 const renderAll = () => {
   renderStorageSelect();
   renderPendingOrderItems();
@@ -682,6 +934,21 @@ const wireForms = () => {
   $("#billingQuarter").value = String(currentQuarter);
   $("#billingQuarterYear").value = String(today.year);
   $("#billingYear").value = String(today.year);
+  $("#prevencionYear").value = String(today.year);
+  $("#prevencionFrom").value = `${today.year}-01`;
+  $("#prevencionTo").value = `${today.year}-${String(today.month).padStart(2, "0")}`;
+  syncPrevencionFormFields();
+  $("#prevencionRange").addEventListener("change", syncPrevencionFormFields);
+  $("#prevencionForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    try {
+      const range = resolvePrevencionRange();
+      const payload = buildPrevencionRows(range);
+      renderPrevencionReport(payload, range);
+    } catch (error) {
+      alert(error.message);
+    }
+  });
 
   $("#billingMonthForm").addEventListener("submit", async (event) => {
     event.preventDefault();

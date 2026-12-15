@@ -22,6 +22,7 @@
       <button class="tab active" data-tab="resumen">Resumen</button>
       <button class="tab" data-tab="storage">Storage</button>
       <button class="tab" data-tab="stock">Stock</button>
+      <button class="tab" data-tab="prevencion">Prevención</button>
       <button class="tab" data-tab="pedidos-fiscal">Pedidos Vinted y Wallapop</button>
       <button class="tab" data-tab="pedidos-restos">Pedidos Restos</button>
       <button class="tab" data-tab="movimientos">Gastos e Ingresos</button>
@@ -73,6 +74,44 @@
           unidades sale en verde al crear pedidos; si no hay, en rojo.
         </p>
         <div id="stockList" class="table-wrap"></div>
+      </section>
+
+      <section class="panel" id="tab-prevencion">
+        <h2>Prevención de stock</h2>
+        <p class="hint">
+          Usa los mismos pedidos y stock que Descargar Backup. Elige el arco de tiempo,
+          calcula la demanda (priorizando lo reciente) y sugiere cuánto conviene tener
+          fabricado frente a tu stock actual.
+        </p>
+        <form id="prevencionForm" class="prevencion-form">
+          <label class="prevencion-field">
+            <span>Arco de tiempo</span>
+            <select id="prevencionRange" name="range">
+              <option value="year">Año completo</option>
+              <option value="last3">Últimos 3 meses</option>
+              <option value="last6">Últimos 6 meses</option>
+              <option value="all">Todo el histórico</option>
+              <option value="custom">Personalizado (desde / hasta)</option>
+            </select>
+          </label>
+          <label class="prevencion-field" id="prevencionYearField">
+            <span>Año</span>
+            <input id="prevencionYear" name="year" type="number" min="2000" max="2100" required />
+          </label>
+          <div class="prevencion-custom" id="prevencionCustomFields" hidden>
+            <label class="prevencion-field">
+              <span>Desde</span>
+              <input id="prevencionFrom" name="from" type="month" />
+            </label>
+            <label class="prevencion-field">
+              <span>Hasta</span>
+              <input id="prevencionTo" name="to" type="month" />
+            </label>
+          </div>
+          <button type="submit">Calcular prevención</button>
+        </form>
+        <div id="prevencionSummary" class="prevencion-summary" hidden></div>
+        <div id="prevencionReport" class="table-wrap"></div>
       </section>
 
       <section class="panel" id="tab-pedidos-fiscal">
