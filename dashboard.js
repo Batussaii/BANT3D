@@ -172,7 +172,7 @@ const stockClassForQty = (qty) => {
 
 const stockColorForQty = (qty) => {
   if (qty > 0) return "#1b9c5a";
-  if (qty < 0) return qty <= -3 ? "#9a3412" : "#d97706";
+  if (qty < 0) return qty <= -3 ? "#000000" : "#1a1a1a";
   return "#c73e3e";
 };
 

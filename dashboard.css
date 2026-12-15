@@ -368,11 +368,11 @@ td {
 }
 
 .stock-debt {
-  color: #d97706;
+  color: #1a1a1a;
 }
 
 .stock-debt-urgent {
-  color: #9a3412;
+  color: #000000;
 }
 
 .stock-priority {
@@ -382,15 +382,15 @@ td {
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #fff7ed;
-  color: #c2410c;
+  background: #ececec;
+  color: #111111;
   vertical-align: middle;
 }
 
 .stock-debt-urgent .stock-priority,
 td.stock-debt-urgent .stock-priority {
-  background: #fff1f2;
-  color: #9a3412;
+  background: #111111;
+  color: #ffffff;
 }
 
 .stock-priority-zero {
@@ -421,11 +421,11 @@ option.stock-empty {
 }
 
 option.stock-debt {
-  color: #d97706;
+  color: #1a1a1a;
 }
 
 option.stock-debt-urgent {
-  color: #9a3412;
+  color: #000000;
 }
 
 .prevencion-form {
