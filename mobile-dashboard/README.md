@@ -4,7 +4,7 @@ App Android (WebView/Capacitor) conectada en tiempo real a:
 
 `https://bant3d.fly.dev/BANTDASHBOARD`
 
-Usa las mismas credenciales Basic Auth del dashboard web. Cualquier cambio de stock, pedidos o storage se refleja en el mismo backend.
+Al abrir la app te pedirá usuario y contraseña (las mismas del dashboard web). Las guarda en el móvil para los siguientes accesos. Cualquier cambio de stock, pedidos o storage se refleja en el mismo backend.
 
 ## Generar APK
 

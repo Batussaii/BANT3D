@@ -2,6 +2,7 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs");
 const https = require("https");
+const crypto = require("crypto");
 const multer = require("multer");
 const nodemailer = require("nodemailer");
 const paypal = require("@paypal/checkout-server-sdk");
@@ -31,6 +32,11 @@ if (!fs.existsSync(dashboardDataDir)) {
 const dashboardDbPath = path.join(dashboardDataDir, "dashboard-db.json");
 const dashboardAuthUser = process.env.DASHBOARD_USER || "Bant3DAdmin";
 const dashboardAuthPass = process.env.DASHBOARD_PASS || "BertyBant3D";
+const dashboardSessionSecret =
+  process.env.DASHBOARD_SESSION_SECRET ||
+  `${dashboardAuthUser}:${dashboardAuthPass}:bant3d-session`;
+const DASHBOARD_COOKIE = "bant3d_dash";
+const DASHBOARD_SESSION_DAYS = 30;
 
 const upload = multer({
   dest: uploadDir,
@@ -372,6 +378,7 @@ app.post("/webhooks/stripe", express.raw({ type: "application/json" }), async (r
 });
 
 app.use(express.json());
+app.use(express.urlencoded({ extended: false }));
 
 const buildDashboardSeed = () => ({
   storageItems: [],
@@ -793,34 +800,93 @@ const buildBillingWorkbook = (data, period) => {
   return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
 };
 
-const dashboardAuth = (req, res, next) => {
-  const authHeader = req.headers.authorization || "";
-  if (!authHeader.startsWith("Basic ")) {
-    res.set("WWW-Authenticate", 'Basic realm="Bant3D Dashboard"');
-    res.status(401).send("Autorizacion requerida");
-    return;
+const readRequestCookie = (req, name) => {
+  const raw = String(req.headers.cookie || "");
+  if (!raw) return "";
+  const parts = raw.split(";");
+  for (const part of parts) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) continue;
+    if (trimmed.slice(0, eq) !== name) continue;
+    return decodeURIComponent(trimmed.slice(eq + 1));
   }
+  return "";
+};
+
+const createDashboardSessionToken = () => {
+  const exp = Date.now() + DASHBOARD_SESSION_DAYS * 24 * 60 * 60 * 1000;
+  const payload = Buffer.from(JSON.stringify({ u: dashboardAuthUser, exp }), "utf8").toString(
+    "base64url"
+  );
+  const sig = crypto.createHmac("sha256", dashboardSessionSecret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+};
+
+const isValidDashboardSession = (token) => {
+  if (!token || typeof token !== "string" || !token.includes(".")) return false;
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return false;
+  const expected = crypto
+    .createHmac("sha256", dashboardSessionSecret)
+    .update(payload)
+    .digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length) return false;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (data?.u !== dashboardAuthUser) return false;
+    if (!Number.isFinite(data?.exp) || data.exp < Date.now()) return false;
+    return true;
+  } catch (_error) {
+    return false;
+  }
+};
+
+const hasValidBasicAuth = (req) => {
+  const authHeader = req.headers.authorization || "";
+  if (!authHeader.startsWith("Basic ")) return false;
   const encoded = authHeader.split(" ")[1] || "";
   let decoded = "";
   try {
     decoded = Buffer.from(encoded, "base64").toString("utf8");
   } catch (_error) {
-    res.status(401).send("Credenciales invalidas");
-    return;
+    return false;
   }
   const separator = decoded.indexOf(":");
-  if (separator === -1) {
-    res.status(401).send("Credenciales invalidas");
-    return;
-  }
+  if (separator === -1) return false;
   const user = decoded.slice(0, separator);
   const pass = decoded.slice(separator + 1);
-  if (user !== dashboardAuthUser || pass !== dashboardAuthPass) {
-    res.set("WWW-Authenticate", 'Basic realm="Bant3D Dashboard"');
-    res.status(401).send("Credenciales invalidas");
+  return user === dashboardAuthUser && pass === dashboardAuthPass;
+};
+
+const setDashboardSessionCookie = (res, token) => {
+  const maxAge = DASHBOARD_SESSION_DAYS * 24 * 60 * 60;
+  const secure = process.env.NODE_ENV === "production" || process.env.FLY_APP_NAME ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${DASHBOARD_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`
+  );
+};
+
+const dashboardAuth = (req, res, next) => {
+  const sessionToken = readRequestCookie(req, DASHBOARD_COOKIE);
+  if (isValidDashboardSession(sessionToken) || hasValidBasicAuth(req)) {
+    next();
     return;
   }
-  next();
+
+  const accept = String(req.headers.accept || "");
+  const wantsHtml = req.method === "GET" && accept.includes("text/html");
+  if (wantsHtml) {
+    res.redirect("/BANTDASHBOARD/login");
+    return;
+  }
+
+  res.set("WWW-Authenticate", 'Basic realm="Bant3D Dashboard"');
+  res.status(401).json({ error: "Autorizacion requerida" });
 };
 
 const buildDashboardSummary = (data) => {
@@ -846,6 +912,26 @@ const buildDashboardSummary = (data) => {
     expenses: data.expenses,
   };
 };
+
+app.get("/BANTDASHBOARD/login", (req, res) => {
+  const sessionToken = readRequestCookie(req, DASHBOARD_COOKIE);
+  if (isValidDashboardSession(sessionToken)) {
+    res.redirect("/BANTDASHBOARD");
+    return;
+  }
+  res.sendFile(path.join(__dirname, "dashboard-login.html"));
+});
+
+app.post("/BANTDASHBOARD/login", (req, res) => {
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (username !== dashboardAuthUser || password !== dashboardAuthPass) {
+    res.redirect("/BANTDASHBOARD/login?error=1");
+    return;
+  }
+  setDashboardSessionCookie(res, createDashboardSessionToken());
+  res.redirect("/BANTDASHBOARD");
+});
 
 app.get("/BANTDASHBOARD", dashboardAuth, (_req, res) => {
   res.sendFile(path.join(__dirname, "dashboard.html"));
