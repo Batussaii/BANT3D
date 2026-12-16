@@ -2,3 +2,6 @@
 .github
 node_modules
 *.log
+mobile-dashboard
+social-agent
+*.apk
