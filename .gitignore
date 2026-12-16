@@ -4,3 +4,11 @@ data/
 .env
 social-agent/config.json
 social-agent/dist/
+mobile-dashboard/node_modules/
+mobile-dashboard/android/.gradle/
+mobile-dashboard/android/build/
+mobile-dashboard/android/app/build/
+mobile-dashboard/android/local.properties
+mobile-dashboard/android/capacitor-cordova-android-plugins/build/
+*.apk
+!mobile-dashboard/release/Bant3D-Dashboard.apk

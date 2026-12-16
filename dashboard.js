@@ -283,6 +283,64 @@ const renderStorage = () => {
   });
 };
 
+const getStockSearchQuery = () => String($("#stockSearch")?.value || "").trim().toLowerCase();
+
+const stockPriorityLabel = (qty) => {
+  if (qty < 0) return `<span class="stock-priority">Fabricar ${Math.abs(qty)}</span>`;
+  if (qty === 0) return `<span class="stock-priority stock-priority-zero">Sin stock</span>`;
+  return "";
+};
+
+const compareStockRows = (a, b) => {
+  // Negativos primero (más deuda = más prioridad), luego 0, luego positivos.
+  if (a.qty < 0 && b.qty >= 0) return -1;
+  if (b.qty < 0 && a.qty >= 0) return 1;
+  if (a.qty < 0 && b.qty < 0) return a.qty - b.qty;
+  if (a.qty === 0 && b.qty !== 0) return -1;
+  if (b.qty === 0 && a.qty !== 0) return 1;
+  return a.item.title.localeCompare(b.item.title, "es", { sensitivity: "base" });
+};
+
+const getStockRowsForDisplay = () => {
+  const query = getStockSearchQuery();
+  const rows = state.storageItems.map((item) => ({ item, qty: getStockQty(item.id) }));
+  if (!query) {
+    return rows.sort(compareStockRows);
+  }
+  const matched = [];
+  const rest = [];
+  rows.forEach((row) => {
+    if (String(row.item.title || "").toLowerCase().includes(query)) matched.push(row);
+    else rest.push(row);
+  });
+  matched.sort(compareStockRows);
+  // Con búsqueda: solo coincidencias, ordenadas por prioridad de stock.
+  return matched;
+};
+
+const patchStockRow = (itemId, qty) => {
+  const row = document.querySelector(`[data-stock-row="${itemId}"]`);
+  if (!row) {
+    renderStock();
+    return;
+  }
+  const nameClass = stockClassForQty(qty);
+  const article = row.querySelector(".stock-article");
+  const available = row.querySelector("[data-stock-available]");
+  const input = row.querySelector(`[data-stock-qty="${itemId}"]`);
+  if (article) {
+    article.classList.remove("stock-ok", "stock-empty", "stock-debt", "stock-debt-urgent");
+    article.classList.add(nameClass);
+  }
+  if (available) {
+    available.className = nameClass;
+    available.innerHTML = `<span class="stock-qty">${qty}</span> ${stockPriorityLabel(qty)}`;
+  }
+  if (input && document.activeElement !== input) {
+    input.value = String(qty);
+  }
+};
+
 const renderStock = () => {
   const root = $("#stockList");
   if (!state.storageItems.length) {
@@ -290,30 +348,20 @@ const renderStock = () => {
     return;
   }
 
-  const rows = [...state.storageItems]
-    .map((item) => ({ item, qty: getStockQty(item.id) }))
-    .sort((a, b) => {
-      // Negativos primero (más deuda = más prioridad), luego 0, luego positivos.
-      if (a.qty < 0 && b.qty >= 0) return -1;
-      if (b.qty < 0 && a.qty >= 0) return 1;
-      if (a.qty < 0 && b.qty < 0) return a.qty - b.qty;
-      if (a.qty === 0 && b.qty !== 0) return -1;
-      if (b.qty === 0 && a.qty !== 0) return 1;
-      return a.item.title.localeCompare(b.item.title, "es", { sensitivity: "base" });
-    })
+  const displayRows = getStockRowsForDisplay();
+  if (!displayRows.length) {
+    root.innerHTML = "<div style='padding:10px'>Ningun articulo coincide con la busqueda.</div>";
+    return;
+  }
+
+  const rows = displayRows
     .map(({ item, qty }) => {
       const nameClass = stockClassForQty(qty);
-      const priority =
-        qty < 0
-          ? `<span class="stock-priority">Fabricar ${Math.abs(qty)}</span>`
-          : qty === 0
-            ? `<span class="stock-priority stock-priority-zero">Sin stock</span>`
-            : "";
       const thumb = item.imageUrl
         ? `<img class="stock-thumb" src="${escapeHtml(item.imageUrl)}" alt="" loading="lazy" />`
         : `<span class="stock-thumb stock-thumb-empty" aria-hidden="true"></span>`;
       return `
-      <tr>
+      <tr data-stock-row="${item.id}">
         <td>
           <div class="stock-article ${nameClass}">
             ${thumb}
@@ -333,7 +381,9 @@ const renderStock = () => {
             <button type="button" data-stock-delta="${item.id}" data-delta="1" aria-label="Añadir unidad">+</button>
           </div>
         </td>
-        <td class="${nameClass}"><span class="stock-qty">${qty}</span> ${priority}</td>
+        <td class="${nameClass}" data-stock-available>
+          <span class="stock-qty">${qty}</span> ${stockPriorityLabel(qty)}
+        </td>
       </tr>
     `;
     })
@@ -889,7 +939,8 @@ const updateStockQty = async (itemId, qty) => {
     body: JSON.stringify({ qty }),
   });
   state.stock[itemId] = result.qty;
-  renderStock();
+  // Actualiza la fila in-place: no reordena la lista (evita pulsaciones dobles erróneas).
+  patchStockRow(itemId, result.qty);
   renderStorageSelect();
   renderPendingOrderItems();
 };
@@ -1046,6 +1097,9 @@ const wireForms = () => {
   $("#prevencionTo").value = `${today.year}-${String(today.month).padStart(2, "0")}`;
   syncPrevencionFormFields();
   $("#prevencionRange").addEventListener("change", syncPrevencionFormFields);
+  $("#stockSearch").addEventListener("input", () => {
+    renderStock();
+  });
   $("#prevencionForm").addEventListener("submit", (event) => {
     event.preventDefault();
     try {

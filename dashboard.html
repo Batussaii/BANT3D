@@ -72,7 +72,16 @@
         <p class="hint">
           Lista automática de los artículos de Storage. Verde = hay stock, rojo = 0,
           negro = negativo (prioridad de fabricación al vender sin unidades).
+          Al ajustar cantidades la lista no se reordena para evitar pulsaciones erróneas.
         </p>
+        <div class="stock-toolbar">
+          <input
+            id="stockSearch"
+            type="search"
+            placeholder="Buscar articulo (ej. Illit)"
+            autocomplete="off"
+          />
+        </div>
         <div id="stockList" class="table-wrap"></div>
       </section>
 

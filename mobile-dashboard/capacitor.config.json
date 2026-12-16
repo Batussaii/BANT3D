@@ -1,0 +1,13 @@
+{
+  "appId": "com.bant3d.dashboard",
+  "appName": "Bant3D Dashboard",
+  "webDir": "www",
+  "server": {
+    "url": "https://bant3d.fly.dev/BANTDASHBOARD",
+    "cleartext": false,
+    "allowNavigation": ["bant3d.fly.dev", "*.fly.dev"]
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

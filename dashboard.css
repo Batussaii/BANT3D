@@ -303,6 +303,14 @@ td {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }
 
+.stock-toolbar {
+  margin-bottom: 10px;
+}
+
+.stock-toolbar input {
+  width: min(420px, 100%);
+}
+
 .stock-article {
   display: flex;
   align-items: center;
