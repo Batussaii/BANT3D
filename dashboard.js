@@ -254,6 +254,35 @@ const renderPendingOrderItems = () => {
   });
 };
 
+const resetStorageFormMode = () => {
+  const form = $("#storageForm");
+  if (!form) return;
+  $("#storageEditId").value = "";
+  $("#storageFormTitle").textContent = "Nuevo articulo";
+  $("#storageFormHint").hidden = true;
+  $("#storageSubmitBtn").textContent = "Guardar articulo";
+  $("#storageCancelEditBtn").hidden = true;
+  form.reset();
+};
+
+const startStorageEdit = (itemId) => {
+  const item = state.storageItems.find((row) => row.id === itemId);
+  if (!item) return;
+  const form = $("#storageForm");
+  $("#storageEditId").value = item.id;
+  form.title.value = item.title || "";
+  form.price.value = item.price ?? "";
+  form.description.value = item.description || "";
+  form.image.value = "";
+  $("#storageFormTitle").textContent = "Editar articulo";
+  $("#storageFormHint").hidden = false;
+  $("#storageSubmitBtn").textContent = "Guardar cambios";
+  $("#storageCancelEditBtn").hidden = false;
+  document.querySelector('.tab[data-tab="storage"]')?.click();
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
+  form.title.focus();
+};
+
 const renderStorage = () => {
   const root = $("#storageList");
   root.innerHTML = "";
@@ -261,10 +290,10 @@ const renderStorage = () => {
     const card = document.createElement("article");
     card.className = "storage-item";
     card.innerHTML = `
-      <img src="${item.imageUrl || ""}" alt="${item.title}" />
+      <img src="${escapeHtml(item.imageUrl || "")}" alt="${escapeHtml(item.title)}" />
       <div class="storage-content">
-        <h3>${item.title}</h3>
-        <p>${item.description || "-"}</p>
+        <h3>${escapeHtml(item.title)}</h3>
+        <p>${escapeHtml(item.description || "-")}</p>
         <strong>${moneyFmt.format(item.price)}</strong>
         <div>
           <label class="storage-visibility">
@@ -275,7 +304,10 @@ const renderStorage = () => {
             />
             Ocultar en tienda
           </label>
-          <button class="danger" data-remove-storage="${item.id}" type="button">Eliminar</button>
+          <div class="storage-actions">
+            <button class="edit" data-edit-storage="${item.id}" type="button">EDITAR</button>
+            <button class="danger" data-remove-storage="${item.id}" type="button">Eliminar</button>
+          </div>
         </div>
       </div>
     `;
@@ -946,9 +978,19 @@ const updateStockQty = async (itemId, qty) => {
 };
 
 const saveStorage = async (form) => {
+  const editId = String($("#storageEditId")?.value || "").trim();
   const fd = new FormData(form);
-  await api("/api/dashboard/storage", { method: "POST", body: fd });
-  form.reset();
+  fd.delete("editId");
+  if (editId) {
+    const imageInput = form.image;
+    if (!imageInput?.files?.length) {
+      fd.delete("image");
+    }
+    await api(`/api/dashboard/storage/${editId}`, { method: "PATCH", body: fd });
+  } else {
+    await api("/api/dashboard/storage", { method: "POST", body: fd });
+  }
+  resetStorageFormMode();
   await loadData();
 };
 
@@ -1020,6 +1062,9 @@ const wireForms = () => {
     } catch (error) {
       alert(error.message);
     }
+  });
+  $("#storageCancelEditBtn").addEventListener("click", () => {
+    resetStorageFormMode();
   });
 
   document.querySelectorAll(".order-form").forEach((form) => {
@@ -1158,6 +1203,7 @@ const wireForms = () => {
 const wireListActions = () => {
   document.body.addEventListener("click", async (event) => {
     const storageId = event.target.dataset.removeStorage;
+    const editStorageId = event.target.dataset.editStorage;
     const orderId = event.target.dataset.removeOrder;
     const expenseId = event.target.dataset.removeExpense;
     const removeLine = event.target.dataset.removeLine;
@@ -1175,8 +1221,14 @@ const wireListActions = () => {
         const nextQty = getStockQty(stockItemId) + delta;
         await updateStockQty(stockItemId, nextQty);
       }
+      if (editStorageId) {
+        startStorageEdit(editStorageId);
+      }
       if (storageId) {
         await api(`/api/dashboard/storage/${storageId}`, { method: "DELETE" });
+        if ($("#storageEditId")?.value === storageId) {
+          resetStorageFormMode();
+        }
         await loadData();
       }
       if (orderId) {
